@@ -31,7 +31,7 @@ def wait_state(wanted,timeout=240):
 
 view=wait_state('running')
 original=view['config']
-key=admin('POST','/keys',{'name':'平台验收临时 Key'})
+key=admin('POST','/keys',{'name':'integration-validation-temp-key'})
 token=key['value'];kid=key['id'];alias='mavi-validation-model'
 try:
     assert public('/v1/models').status_code==401

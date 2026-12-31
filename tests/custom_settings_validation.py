@@ -23,7 +23,7 @@ def ready(n=None,context=None):
         if time.monotonic()-last>=30:print('Loading',n,context,round(time.monotonic()-start),'seconds',flush=True);last=time.monotonic()
         time.sleep(3)
     raise TimeoutError('Engine readiness timeout')
-original=ready()['config'];key=admin('POST','/keys',{'name':'自定义并发与上下文验收Key'})
+original=ready()['config'];key=admin('POST','/keys',{'name':'custom-settings-temp-key'})
 tokenizer=AutoTokenizer.from_pretrained('/home/mavi/inference/models/liuxing/hf-config',local_files_only=True)
 report={'started':datetime.datetime.now(datetime.timezone.utc).isoformat(),'profiles':[],'status':'running'}
 image=Image.new('RGB',(1024,1024),'white');draw=ImageDraw.Draw(image);draw.rectangle((100,100,400,400),fill='red');draw.ellipse((600,100,900,400),fill='blue')

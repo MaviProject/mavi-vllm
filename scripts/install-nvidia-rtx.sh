@@ -308,7 +308,7 @@ if [ "$configure_desktop" = "1" ]; then
   cat > "$home_dir/.config/autostart/mavi-vllm-platform.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=mavi_vllm管理平台
+Name=mavi-vllm Management Console
 Comment=Open the local inference management platform
 Exec=${app}/scripts/open-platform.sh
 Terminal=false

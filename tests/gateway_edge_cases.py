@@ -7,7 +7,7 @@ creds=json.loads((root/'data/bootstrap-credentials.json').read_text())
 c=httpx.Client(base_url='http://127.0.0.1:20204',trust_env=False,timeout=45)
 login=c.post('/api/login',json={'username':creds['username'],'password':creds['password']});login.raise_for_status()
 headers={'X-CSRF-Token':login.json()['csrf']}
-r=c.post('/api/keys',json={'name':'网关边界测试临时Key'},headers=headers);r.raise_for_status();key=r.json()
+r=c.post('/api/keys',json={'name':'gateway-edge-cases-temp-key'},headers=headers);r.raise_for_status();key=r.json()
 model=c.get('/api/overview').json()['config']['served_model_name']
 p=httpx.Client(base_url='http://127.0.0.1',trust_env=False,timeout=45,headers={'Authorization':'Bearer '+key['value']})
 rows=[]

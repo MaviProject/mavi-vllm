@@ -12,7 +12,7 @@ def overview():
     response=c.get('/api/overview');response.raise_for_status();return response.json()
 def pid():return int(subprocess.check_output(['systemctl','show','qwen3.8-vllm','-p','MainPID','--value'],text=True).strip())
 view=overview();assert view['runtime']['state']=='running'
-r=c.post('/api/keys',headers=headers,json={'name':'进程故障恢复验收临时Key'});r.raise_for_status();key=r.json()
+r=c.post('/api/keys',headers=headers,json={'name':'crash-recovery-temp-key'});r.raise_for_status();key=r.json()
 before=pid();started=time.monotonic()
 report={'started':datetime.datetime.now(datetime.timezone.utc).isoformat(),'intentional_signal':'SIGKILL engine API parent','pid_before':before}
 def save():out.write_text(json.dumps(report,ensure_ascii=False,indent=2))

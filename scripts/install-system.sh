@@ -17,7 +17,7 @@ install -d -o mavi -g mavi /home/mavi/.config/autostart
 cat > /home/mavi/.config/autostart/mavi-vllm-platform.desktop <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=mavi_vllm管理平台
+Name=mavi-vllm Management Console
 Comment=Open the local inference management platform
 Exec=/home/mavi/mavi-vllm-platform/scripts/open-platform.sh
 Terminal=false

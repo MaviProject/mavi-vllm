@@ -32,7 +32,7 @@ def wait_ready(timeout=240):
         time.sleep(3)
     raise TimeoutError('Engine readiness timeout')
 initial=wait_ready();original=initial['config'];model=original['served_model_name']
-keydata=admin('POST','/keys',{'name':'生产稳定性验收临时Key'});key=keydata['value'];keyid=keydata['id']
+keydata=admin('POST','/keys',{'name':'production-stability-temp-key'});key=keydata['value'];keyid=keydata['id']
 tok=AutoTokenizer.from_pretrained('/home/mavi/inference/models/liuxing/hf-config',local_files_only=True)
 def payload(prompt,max_tokens=128,image=None,forced=False):
     content=prompt if image is None else [{'type':'text','text':prompt},{'type':'image_url','image_url':{'url':'data:image/png;base64,'+image}}]

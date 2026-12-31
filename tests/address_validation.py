@@ -11,7 +11,7 @@ def login(client,origin):
 c=httpx.Client(base_url='http://127.0.0.1:20204',trust_env=False,timeout=30)
 csrf=login(c,'http://127.0.0.1:20204')
 model=c.get('/api/overview').json()['config']['served_model_name']
-r=c.post('/api/keys',headers=csrf,json={'name':'IP变化兼容验收Key'});r.raise_for_status();key=r.json()
+r=c.post('/api/keys',headers=csrf,json={'name':'address-validation-temp-key'});r.raise_for_status();key=r.json()
 try:
     for base in ('http://127.0.0.1:20204','http://127.0.0.2:20204'):
         with httpx.Client(base_url=base,trust_env=False,timeout=30) as client:

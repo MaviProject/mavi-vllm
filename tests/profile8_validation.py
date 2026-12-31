@@ -19,7 +19,7 @@ def ready():
         if time.monotonic()-last>=30:print('Waiting for engine',round(time.monotonic()-start),flush=True);last=time.monotonic()
         time.sleep(3)
     raise TimeoutError('Engine startup timed out')
-original=ready()['config'];key=admin('POST','/keys',{'name':'八并发低上下文图文验收Key'})
+original=ready()['config'];key=admin('POST','/keys',{'name':'profile8-validation-temp-key'})
 report={'started':datetime.datetime.now(datetime.timezone.utc).isoformat(),'status':'running'}
 tokenizer=AutoTokenizer.from_pretrained('/home/mavi/inference/models/liuxing/hf-config',local_files_only=True)
 prompt=tokenizer.decode(tokenizer.encode('The neutral inventory record is complete and consistent. '*200,add_special_tokens=False)[:800])

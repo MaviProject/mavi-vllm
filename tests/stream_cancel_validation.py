@@ -9,7 +9,7 @@ r=c.post('/api/login',json={'username':credentials['username'],'password':creden
 def overview():
     r=c.get('/api/overview');r.raise_for_status();return r.json()
 before=overview();model=before['config']['served_model_name']
-r=c.post('/api/keys',headers=csrf,json={'name':'流式断线专项验收临时Key'});r.raise_for_status();key=r.json()
+r=c.post('/api/keys',headers=csrf,json={'name':'stream-cancel-temp-key'});r.raise_for_status();key=r.json()
 p=httpx.Client(base_url='http://127.0.0.1',timeout=90,trust_env=False,headers={'Authorization':'Bearer '+key['value']})
 report={'started':datetime.datetime.now(datetime.timezone.utc).isoformat(),'disconnects':[]}
 try:
