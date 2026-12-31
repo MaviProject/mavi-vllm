@@ -25,17 +25,17 @@ struct CapacityTier {
 };
 
 constexpr CapacityTier tier_nvidia_16g{"nvidia-16g", {16384, 8192, 4096, 1024}, 20480,
-                                       "NVIDIA 16G 显存档位 · 视觉 + MTP"};
+                                       "NVIDIA 16G VRAM tier · Vision + MTP"};
 constexpr CapacityTier tier_nvidia_24g{"nvidia-24g", {24576, 12288, 6144, 1024}, 35659,
-                                       "该主机视觉 + MTP 启动实测"};
+                                       "NVIDIA 24G VRAM tier · Vision + MTP"};
 constexpr CapacityTier tier_nvidia_32g{"nvidia-32g", {32768, 24576, 12288, 4096}, 65536,
-                                       "NVIDIA 32G 显存档位 · 视觉 + MTP"};
+                                       "NVIDIA 32G VRAM tier · Vision + MTP"};
 constexpr CapacityTier tier_nvidia_48g{"nvidia-48g", {32768, 32768, 16384, 8192}, 114688,
-                                       "NVIDIA 48G 显存档位 · 视觉 + MTP"};
+                                       "NVIDIA 48G VRAM tier · Vision + MTP"};
 constexpr CapacityTier tier_strix_halo_64g{"strix-halo-64g", {32768, 32768, 16384, 8192}, 131072,
-                                           "AMD Strix Halo 64G VRAM · Qwen4-35B-A3B 视觉 + MTP"};
+                                           "AMD Strix Halo 64G VRAM · Vision + MTP"};
 constexpr CapacityTier tier_strix_halo_96g{"strix-halo-96g", {65536, 32768, 16384, 8192}, 196608,
-                                           "AMD Strix Halo 96G 统一显存 · Qwen4-35B-A3B 视觉 + MTP"};
+                                           "AMD Strix Halo 96G Unified VRAM · Vision + MTP"};
 
 const CapacityTier& active_capacity_tier() {
     const char* raw = std::getenv("MAVI_CAPACITY_TIER");
@@ -297,7 +297,7 @@ void Store::initialize() {
                 if (line.ends_with('\r')) line.pop_back();
                 if (line.starts_with("VLLM_API_KEY=")) value = line.substr(13);
             }
-            insert_key("原有 API Key", value.empty() ? "sk-mavi-" + random_hex(24) : value);
+            insert_key("Default API Key", value.empty() ? "sk-mavi-" + random_hex(24) : value);
             set_meta("keys_initialized", true);
         }
         if (meta("calibration").is_null()) {
@@ -403,7 +403,7 @@ Json Store::recommendations() {
     return {{"profiles", anchors}, {"custom_profiles", all}, {"calibration", calibration},
             {"tier", capacity_tier_name()},
             {"limits", {{"min_concurrency", 1}, {"max_concurrency", 8}, {"min_context", 1024}, {"max_context", 32768}}},
-            {"explanation", "快捷档位参考本机压测，自定义并发参考实测或相邻档位估算。"}};
+            {"explanation", "Presets reflect host capacity bounds; custom concurrency uses measured or interpolated KV limits."}};
 }
 
 void Store::calibrate(const Json& calibration) {

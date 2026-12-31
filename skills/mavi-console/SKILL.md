@@ -9,7 +9,7 @@ description: Develop or modify the mavi-vllm admin web console and management AP
 
 | Behavior | Entry Points & Implementation |
 | --- | --- |
-| Layout, styles, and events | [static/index.html](../../static/index.html), [static/styles.css](../../static/styles.css), [static/app.js](../../static/app.js). `S` holds frontend state; `enter`/`refresh`/`showTab` manage post-login init, polling, and tab routing |
+| Layout, styles, i18n, and events | [static/index.html](../../static/index.html), [static/styles.css](../../static/styles.css), [static/i18n.js](../../static/i18n.js), [static/app.js](../../static/app.js). `MAVI_I18N` auto-detects browser language (`en`, `zh-CN`, `zh-TW`) with `localStorage` override; `S` holds frontend state; `enter`/`refresh`/`showTab` manage post-login init, polling, and tab routing |
 | Login, sessions, password rotation | `login`, `session`, `new_session`, `password` in [backend/admin.cpp](../../backend/admin.cpp) and `password_hash` in [backend/crypto.cpp](../../backend/crypto.cpp) |
 | Inference settings | Frontend `loadSettings`, `profileFor`, `renderContext`, `settings-form`; backend `Admin::settings` and `Store::recommendations` |
 | API keys | `renderKeys` and modals backed by `/api/keys`, `/api/keys/{kid}/reveal`, etc.; persistence and lookup handled by `Store` |

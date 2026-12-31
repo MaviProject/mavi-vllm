@@ -16,37 +16,37 @@ bool truth(const Json& value) {
 }
 
 void enforce_policy(Json& body, const Json& config, const Json& applied, std::string_view route) {
-    if (!body.is_object()) throw HttpError(400, "请求必须是 JSON 对象。");
+    if (!body.is_object()) throw HttpError(400, "Request body must be a JSON object.");
     if (body.contains("stream") && !body["stream"].is_boolean())
-        throw HttpError(400, "stream 必须是布尔值。");
+        throw HttpError(400, "Field 'stream' must be a boolean.");
     for (auto field : {"stream_options", "chat_template_kwargs"}) {
         if (body.contains(field) && !body[field].is_null() && !body[field].is_object())
-            throw HttpError(400, std::string(field) + " 必须是 JSON 对象。");
+            throw HttpError(400, std::string("Field '") + field + "' must be a JSON object.");
     }
     const auto options = body.value("stream_options", Json::object());
     if (options.contains("include_usage") && !options["include_usage"].is_boolean())
-        throw HttpError(400, "include_usage 必须是布尔值。");
+        throw HttpError(400, "Field 'include_usage' must be a boolean.");
     for (auto field : {"n", "best_of", "beam_width"}) {
         if (body.contains(field) && (!body[field].is_number_integer() || body[field] != 1))
-            throw HttpError(400, std::string("单卡配置仅支持 ") + field + "=1。");
+            throw HttpError(400, std::string("Single-GPU configuration only supports ") + field + "=1.");
     }
     if (body.contains("use_beam_search") && !body["use_beam_search"].is_null() &&
         body["use_beam_search"] != false && body["use_beam_search"] != 0)
-        throw HttpError(400, "单卡稳定配置不支持 beam search。");
+        throw HttpError(400, "Beam search is disabled in this single-GPU configuration.");
     if (route == "completions" && body.contains("prompt") && body["prompt"].is_array())
         for (const auto& item : body["prompt"])
-            if (!item.is_number_integer()) throw HttpError(400, "批量 prompt 请拆为独立请求。");
+            if (!item.is_number_integer()) throw HttpError(400, "Batched prompts are not supported; send separate requests.");
     int limit = std::min(4096, applied.at("context_length").get<int>());
     for (auto field : {"max_tokens", "max_completion_tokens", "max_output_tokens"}) {
         if (body.contains(field) && !body[field].is_null() &&
             (!body[field].is_number_integer() || body[field] < 1 || body[field] > limit))
-            throw HttpError(400, std::string(field) + " 必须为 1–" + std::to_string(limit) + " 的整数。");
+            throw HttpError(400, std::string(field) + " must be an integer between 1 and " + std::to_string(limit) + ".");
     }
     for (auto field : {"chat_template", "continue_final_message", "add_generation_prompt"})
-        if (body.contains(field)) throw HttpError(400, "此网关不接受请求自定义模板或续写控制参数。");
+        if (body.contains(field)) throw HttpError(400, "Custom chat templates or continuation parameters are not allowed.");
     if (!config.at("thinking_enabled").get<bool>()) {
         if (route == "completions")
-            throw HttpError(400, "强制关闭思考时请使用 /v1/chat/completions 或 /v1/responses。");
+            throw HttpError(400, "Use /v1/chat/completions or /v1/responses when thinking mode is disabled.");
         body.erase("thinking");
         body.erase("enable_thinking");
         auto& kwargs = body["chat_template_kwargs"];
@@ -263,10 +263,10 @@ Task<> Gateway::handle(Connection& conn) {
     }
     const bool listing = method == http::verb::get && path == "/v1/models";
     if (!listing && (method != http::verb::post || !path.starts_with("/v1/")))
-        co_return co_await conn.json(404, api_error("不支持的 OpenAI API 路径。", 404));
+        co_return co_await conn.json(404, api_error("Unsupported OpenAI API endpoint.", 404));
     auto key = store_.lookup_key(model_key(conn));
     if (key.is_null())
-        co_return co_await conn.json(401, api_error("API Key 无效或已停用。", 401, "authentication_error"));
+        co_return co_await conn.json(401, api_error("Invalid or disabled API key.", 401, "authentication_error"));
     auto config = store_.config();
     auto applied = store_.applied(config);
     auto alias = config.at("served_model_name").get<std::string>();
@@ -278,12 +278,12 @@ Task<> Gateway::handle(Connection& conn) {
     }
     auto route = std::string_view(path).substr(4);
     if (route != "chat/completions" && route != "completions" && route != "responses")
-        co_return co_await conn.json(404, api_error("不支持的 OpenAI API 路径。", 404));
+        co_return co_await conn.json(404, api_error("Unsupported OpenAI API endpoint.", 404));
     RequestLog log(store_, key, path, alias);
     if (admitted_ >= std::min(16, applied.at("concurrency").get<int>() + 6)) {
         log.fail(429);
         Headers headers = {{"Retry-After", "3"}};
-        co_return co_await conn.json(429, api_error("推理队列已满，请稍后重试。", 429, "rate_limit_error"),
+        co_return co_await conn.json(429, api_error("Inference queue is full. Please retry shortly.", 429, "rate_limit_error"),
                                      std::move(headers));
     }
     Admission slot(admitted_);
@@ -292,10 +292,10 @@ Task<> Gateway::handle(Connection& conn) {
     bool requested_usage = false, streaming = false;
     try {
         body = parse_json(co_await conn.read_body());
-        if (!body.is_object()) throw HttpError(400, "请求必须是 JSON 对象。");
+        if (!body.is_object()) throw HttpError(400, "Request body must be a JSON object.");
         if (body.contains("stream")) log.row["stream"] = int(truth(body["stream"]));
         if (!body.contains("model") || body["model"] != alias)
-            throw HttpError(404, "未知模型名称。请使用 " + alias);
+            throw HttpError(404, "Unknown model name. Use " + alias);
         enforce_policy(body, config, applied, route);
         streaming = body.value("stream", false);
         if (streaming && route != "responses") {
@@ -307,9 +307,9 @@ Task<> Gateway::handle(Connection& conn) {
     } catch (const HttpError& error) {
         rejection = error;
     } catch (const Json::exception&) {
-        rejection.emplace(400, "请求必须是有效的 JSON 对象。");
+        rejection.emplace(400, "Request body must be a valid JSON object.");
     } catch (const std::invalid_argument&) {
-        rejection.emplace(400, "请求必须是有效的 JSON 对象。");
+        rejection.emplace(400, "Request body must be a valid JSON object.");
     }
     if (rejection) {
         log.fail(rejection->status);
@@ -333,7 +333,7 @@ Task<> Gateway::handle(Connection& conn) {
     }
     if (unavailable) {
         log.fail(503);
-        co_return co_await conn.json(503, api_error("推理服务未就绪或已停止，请在管理平台启动模型。", 503,
+        co_return co_await conn.json(503, api_error("Inference engine is stopped or not ready. Start the model from the console.", 503,
                                                     "service_unavailable"));
     }
     log.row["status"] = upstream.status();
@@ -352,7 +352,7 @@ Task<> Gateway::handle(Connection& conn) {
     }
     if (unavailable) {
         log.fail(502);
-        co_return co_await conn.json(502, api_error("上游返回无效响应。", 502, "upstream_error"));
+        co_return co_await conn.json(502, api_error("Invalid response from upstream inference engine.", 502, "upstream_error"));
     }
     log.row["outcome"] = upstream.status() < 400 ? "success" : "error";
     log.finish();

@@ -29,7 +29,7 @@ Task<> Connection::read_header() {
 }
 
 Task<std::string> Connection::read_body(size_t limit) {
-    auto limit_message = limit == body_limit ? "请求体超过 25 MB。" : "请求体超过允许上限。";
+    auto limit_message = limit == body_limit ? "Request body exceeds 25 MB." : "Request body exceeds allowed limit.";
     if (auto size = request_.content_length(); size && *size > limit)
         throw HttpError(413, limit_message);
     request_.body_limit(limit);
@@ -53,11 +53,11 @@ Task<std::string> Connection::read_body(size_t limit) {
     ErrorCode ec;
     co_await http::async_read(stream_, buffer_, request_, net::redirect_error(use_awaitable, ec));
     deadline.cancel();
-    if (*deadline_hit) throw HttpError(408, "请求体读取超时。");
+    if (*deadline_hit) throw HttpError(408, "Request body read timed out.");
     if (ec == http::error::body_limit) throw HttpError(413, limit_message);
     if (ec == http::error::partial_message || ec == net::error::connection_reset || ec == net::error::eof)
-        throw HttpError(499, "客户端已断开。");
-    if (ec) throw HttpError(400, "无效的请求体。");
+        throw HttpError(499, "Client disconnected.");
+    if (ec) throw HttpError(400, "Invalid request body.");
     co_return std::move(request_.get().body());
 }
 
@@ -227,10 +227,10 @@ Task<> serve(std::shared_ptr<Connection> conn, const Handler& handler) {
     } catch (const boost::system::system_error& error) {
         if (error.code().category() == make_error_code(http::error::bad_method).category() &&
             error.code() != http::error::end_of_stream && error.code() != http::error::partial_message)
-            failure.emplace(400, "无效的 HTTP 请求。");
+            failure.emplace(400, "Invalid HTTP request.");
     } catch (const std::exception&) {
         std::cerr << "Backend request failed\n";
-        failure.emplace(500, "服务器内部错误。");
+        failure.emplace(500, "Internal server error.");
     }
     if (failure && !conn->started() && !conn->disconnected()) {
         try {

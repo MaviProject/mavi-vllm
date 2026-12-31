@@ -110,7 +110,7 @@ chmod +x "$app/scripts/open-platform.sh"
 install -d -o "$user" -g "$user" "$home_dir/.config/autostart"
 desktop_entry="[Desktop Entry]
 Type=Application
-Name=mavi_vllm管理平台
+Name=mavi-vllm Management Console
 Comment=Open the local inference management platform
 Exec=$app/scripts/open-platform.sh
 Terminal=false

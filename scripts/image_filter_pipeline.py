@@ -45,18 +45,20 @@ SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
 # Fixed system prompts (kept identical across all requests for KV prefix reuse)
 STAGE1_SYSTEM_PROMPT = (
-    "你是严谨的图片二次质量过滤审核员。判断图片是否清晰、主体完整、无严重遮挡/模糊/畸变/无关内容。"
-    "严格只输出一行极简JSON，不要输出其他任何文字："
-    '{"p":1,"c":"ok"} 表示明确合格；'
-    '{"p":0,"c":"blur|dark|cut|noise|irrelevant"} 表示明确淘汰；'
-    '{"p":2,"c":"detail"} 表示边界不确定、需要更高分辨率复核。'
+    "You are a strict secondary image quality reviewer. Judge whether the image is sharp, "
+    "has an intact main subject, and is free of severe occlusion, blur, distortion, or irrelevant content. "
+    "Output strictly one compact JSON line and nothing else: "
+    '{"p":1,"c":"ok"} for clearly acceptable; '
+    '{"p":0,"c":"blur|dark|cut|noise|irrelevant"} for clearly rejected; '
+    '{"p":2,"c":"detail"} for borderline cases requiring higher-resolution review.'
 )
 
 STAGE2_SYSTEM_PROMPT = (
-    "你是严谨的图片精细终审员。这是高分辨率复核图，请仔细检查细节清晰度、文字/主体完整性与瑕疵。"
-    "严格只输出一行极简JSON，不要输出其他任何文字："
-    '{"p":1,"c":"ok"} 表示合格保留；'
-    '{"p":0,"c":"blur|cut|defect|irrelevant"} 表示淘汰。'
+    "You are a strict final high-resolution image quality reviewer. Carefully inspect fine sharpness, "
+    "text/subject completeness, and visual defects. "
+    "Output strictly one compact JSON line and nothing else: "
+    '{"p":1,"c":"ok"} to accept; '
+    '{"p":0,"c":"blur|cut|defect|irrelevant"} to reject.'
 )
 
 
@@ -253,7 +255,7 @@ def call_gateway_vlm(
     model: str,
     system_prompt: str,
     data_url: str,
-    user_prompt: str = "请按规则审核此图。",
+    user_prompt: str = "Review this image according to the rules.",
     max_tokens: int = 24,
     timeout_s: float = 60.0,
 ) -> tuple[str, float, dict[str, Any]]:

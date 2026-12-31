@@ -4,3 +4,6 @@
 .small-muted,.field-help,.toggle-row p,.stat-card>p,.gpu-caption,.resource-bar-label,.resource-footer,.chart-bottom>div>span,.key-meta,.api-endpoint-card p,.form-actions>span,.tip-card p,.chat-info dt,.chat-info dd,.chat-usage,.chart-legend,.engine-message,.model-title p,.model-pills span,.request-card table,.key-mask{font-size:11px}
 .card-label,.stat-card>div{font-size:12px}.traffic-chart text{fill:#6b7c64;font-size:10px}th{font-size:11px;color:#6b7c64}td{font-size:11px;color:#617557}.badge{font-size:11px}.sidebar-caption{color:#90aa9b}.profile-row,.recommendation{color:#697f59}.sidebar .sidebar-version{font-size:10px}.page-footer{font-size:10px}.eyebrow{font-size:10px}.gpu-facts strong{font-size:11px}.key-meta{line-height:1.8}.login-note{font-size:11px}.login-form .eyebrow{color:#68815d}
 .inline-check{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#637c55;margin:0}.inline-check input{accent-color:#567e48}
+.lang-select{width:auto!important;min-height:30px!important;padding:4px 10px!important;font-size:11px!important;border-radius:7px!important;border:1px solid var(--line)!important;background:#fff!important;color:#506658!important;cursor:pointer}
+.login-lang-wrap{position:absolute;top:24px;right:28px;z-index:5}
+.model-pills em,.resource-footer em{font-style:normal}

@@ -47,12 +47,12 @@ Task<Json> read_json(Connection& conn) {
     auto raw = co_await conn.read_body(16 * 1024);
     try {
         auto body = parse_json(raw);
-        if (!body.is_object()) throw HttpError(422, "请求必须是 JSON 对象。");
+        if (!body.is_object()) throw HttpError(422, "Request body must be a JSON object.");
         co_return body;
     } catch (const Json::exception&) {
-        throw HttpError(422, "请求必须是有效的 JSON 对象。");
+        throw HttpError(422, "Request body must be a valid JSON object.");
     } catch (const std::invalid_argument&) {
-        throw HttpError(422, "请求必须是有效的 JSON 对象。");
+        throw HttpError(422, "Request body must be a valid JSON object.");
     }
 }
 
@@ -66,12 +66,12 @@ std::string field_text(const Json& body, const char* field, size_t min, size_t m
         auto length = characters(value);
         if (length >= min && length <= max) return value;
     }
-    throw HttpError(422, std::string("无效字段：") + field);
+    throw HttpError(422, std::string("Invalid field: ") + field);
 }
 
 int field_int(const Json& body, const char* field, int min, int max) {
     if (!body.contains(field) || !body[field].is_number_integer() || body[field] < min || body[field] > max)
-        throw HttpError(422, std::string("无效字段：") + field);
+        throw HttpError(422, std::string("Invalid field: ") + field);
     return body[field].get<int>();
 }
 
@@ -89,7 +89,7 @@ bool field_bool(const Json& body, const char* field) {
                 return false;
         }
     }
-    throw HttpError(422, std::string("无效字段：") + field);
+    throw HttpError(422, std::string("Invalid field: ") + field);
 }
 
 std::string strip(const std::string& value) {
@@ -136,13 +136,13 @@ std::string local_hostname() {
 
 Json Admin::session(Connection& conn) {
     auto token = session_cookie(conn.header("Cookie"));
-    if (token.empty()) throw HttpError(401, "请先登录。");
+    if (token.empty()) throw HttpError(401, "Please sign in.");
     auto session = store_.one("SELECT * FROM sessions WHERE token=? AND expires>?", {digest(token), now()});
-    if (session.is_null()) throw HttpError(401, "登录已过期，请重新登录。");
+    if (session.is_null()) throw HttpError(401, "Session expired. Please sign in again.");
     auto method = conn.request().method();
     if (method != http::verb::get && method != http::verb::head &&
         !secure_equal(conn.header("X-CSRF-Token"), session["csrf"].get_ref<const std::string&>()))
-        throw HttpError(403, "会话验证失败，请刷新页面。");
+        throw HttpError(403, "Session verification failed. Please refresh the page.");
     return session;
 }
 
@@ -153,14 +153,14 @@ Task<> Admin::login(Connection& conn) {
     auto origin = conn.header("Origin");
     while (origin.ends_with('/')) origin.pop_back();
     if (!origin.empty() && origin != "http://" + conn.header("Host"))
-        throw HttpError(403, "不允许的请求来源。");
+        throw HttpError(403, "Origin not allowed.");
     auto ip = conn.ip();
     auto attempts = store_.one("SELECT COUNT(*) n FROM login_attempts WHERE ip=? AND created>?", {ip, now() - 300});
-    if (attempts["n"] >= 10) throw HttpError(429, "登录尝试过于频繁，请 5 分钟后重试。");
+    if (attempts["n"] >= 10) throw HttpError(429, "Too many login attempts. Please try again in 5 minutes.");
     auto user = store_.one("SELECT password FROM users WHERE username=?", {username});
     if (user.is_null() || !check_password(password, user["password"].get_ref<const std::string&>())) {
         store_.execute("INSERT INTO login_attempts VALUES (?,?)", {ip, now()});
-        throw HttpError(401, "用户名或密码不正确。");
+        throw HttpError(401, "Invalid username or password.");
     }
     SessionResponse response;
     store_.transaction([&] {
@@ -177,7 +177,7 @@ Task<> Admin::password(Connection& conn) {
     auto replacement = field_text(body, "new_password", 10, 128);
     auto user = store_.one("SELECT username,password FROM users LIMIT 1");
     if (user.is_null() || !check_password(current, user["password"].get_ref<const std::string&>()))
-        throw HttpError(400, "当前密码不正确。");
+        throw HttpError(400, "Current password is incorrect.");
     auto hash = password_hash(replacement);
     SessionResponse response;
     store_.transaction([&] {
@@ -194,10 +194,10 @@ Task<> Admin::settings(Connection& conn) {
     const std::array fields{"served_model_name", "concurrency", "context_length", "thinking_enabled",
                             "autostart_inference", "apply_restart"};
     for (auto it = body.begin(); it != body.end(); ++it)
-        if (std::find(fields.begin(), fields.end(), it.key()) == fields.end()) throw HttpError(422, "存在未知配置项。");
+        if (std::find(fields.begin(), fields.end(), it.key()) == fields.end()) throw HttpError(422, "Unknown configuration field.");
     auto alias = field_text(body, "served_model_name", 1, 128);
     if (alias.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-") != alias.npos)
-        throw HttpError(422, "无效字段：served_model_name");
+        throw HttpError(422, "Invalid field: served_model_name");
     auto concurrency = field_int(body, "concurrency", 1, 8);
     auto context = field_int(body, "context_length", 1024, 32768);
     auto thinking = field_bool(body, "thinking_enabled");
@@ -206,7 +206,7 @@ Task<> Admin::settings(Connection& conn) {
     auto lease = co_await acquire_control(conn, control_busy_);
     auto limit = store_.capacity(concurrency).at("max_context").get<int>();
     if (context > limit)
-        throw HttpError(400, std::to_string(concurrency) + " 并发下容量上限为 " + std::to_string(limit) + " token。");
+        throw HttpError(400, "Max context limit for concurrency " + std::to_string(concurrency) + " is " + std::to_string(limit) + " tokens.");
     auto old = store_.config();
     auto applied = store_.applied(old);
     bool restart = applied.value("concurrency", old["concurrency"].get<int>()) != concurrency ||
@@ -245,7 +245,7 @@ Task<> Admin::settings(Connection& conn) {
 }
 
 Task<> Admin::control(Connection& conn, std::string action) {
-    if (action != "start" && action != "stop" && action != "restart") throw HttpError(400, "未知操作。");
+    if (action != "start" && action != "stop" && action != "restart") throw HttpError(400, "Unknown action.");
     auto lease = co_await acquire_control(conn, control_busy_);
     try {
         co_await runtime_.control(action);
@@ -265,19 +265,19 @@ Task<> Admin::keys(Connection& conn, std::string path) {
             Json result = {{"keys", store_.keys()}};
             co_return co_await conn.json(200, std::move(result));
         }
-        if (method != http::verb::post) throw HttpError(405, "不支持的请求方法。");
+        if (method != http::verb::post) throw HttpError(405, "Method not allowed.");
         auto body = co_await read_json(conn);
         auto name = field_text(body, "name", 1, 60);
         auto value = body.contains("value") ? field_text(body, "value", 0, 512) : "";
         if (value.empty()) value = "sk-mavi-" + random_hex(24);
         if (characters(value) < 12 || std::any_of(value.begin(), value.end(),
                 [](unsigned char c) { return c <= 32 || c == 127; }))
-            throw HttpError(400, "Key 至少 12 个字符且不能包含空格。");
+            throw HttpError(400, "API key must be at least 12 characters and contain no spaces.");
         std::string id;
         try {
             id = store_.insert_key(strip(name), value);
         } catch (const std::exception&) {
-            throw HttpError(400, "此 API Key 已存在。");
+            throw HttpError(400, "This API key already exists.");
         }
         store_.audit("key.created", name);
         Json result = {{"id", id}, {"value", value}};
@@ -287,13 +287,13 @@ Task<> Admin::keys(Connection& conn, std::string path) {
     if (method == http::verb::get && id.ends_with("/reveal")) {
         id.resize(id.size() - 7);
         auto row = store_.one("SELECT encrypted FROM api_keys WHERE id=?", {id});
-        if (row.is_null()) throw HttpError(404, "Key 不存在。");
+        if (row.is_null()) throw HttpError(404, "API key not found.");
         auto value = store_.decrypt(row["encrypted"].get_ref<const std::string&>());
         store_.audit("key.revealed", id);
         Json result = {{"value", value}};
         co_return co_await conn.json(200, std::move(result));
     }
-    if (id.empty() || id.find('/') != id.npos) throw HttpError(404, "Key 不存在。");
+    if (id.empty() || id.find('/') != id.npos) throw HttpError(404, "API key not found.");
     if (method == http::verb::patch) {
         auto body = co_await read_json(conn);
         auto enabled = field_bool(body, "enabled");
@@ -302,14 +302,14 @@ Task<> Admin::keys(Connection& conn, std::string path) {
     } else if (method == http::verb::delete_) {
         store_.execute("DELETE FROM api_keys WHERE id=?", {id});
         store_.audit("key.deleted", id);
-    } else throw HttpError(405, "不支持的请求方法。");
+    } else throw HttpError(405, "Method not allowed.");
     Json result = {{"ok", true}};
     co_await conn.json(200, std::move(result));
 }
 
 Task<> Admin::playground(Connection& conn) {
     auto row = store_.one("SELECT encrypted FROM api_keys WHERE enabled=1 ORDER BY created LIMIT 1");
-    if (row.is_null()) throw HttpError(400, "请先启用一个 API Key。");
+    if (row.is_null()) throw HttpError(400, "Please enable an API key first.");
     auto body = co_await conn.read_body();
     Upstream upstream(conn.executor());
     conn.watch_disconnect(upstream.socket());
@@ -318,7 +318,7 @@ Task<> Admin::playground(Connection& conn) {
                                store_.decrypt(row["encrypted"].get_ref<const std::string&>()));
     } catch (const boost::system::system_error&) {
         if (conn.disconnected()) co_return;
-        throw HttpError(503, "API 网关尚未就绪。");
+        throw HttpError(503, "API gateway is not ready yet.");
     }
     if (conn.disconnected()) co_return;
     co_await conn.start_stream(upstream.status(), upstream.type());
@@ -359,13 +359,15 @@ Task<> Admin::handle(Connection& conn) {
             co_return co_await conn.send(200, read_file(store_.root / "static/index.html"),
                                          "text/html; charset=utf-8", std::move(headers));
         }
+        if (path == "/static/i18n.js")
+            co_return co_await conn.send(200, read_file(store_.root / "static/i18n.js"), "text/javascript; charset=utf-8");
         if (path == "/static/app.js")
             co_return co_await conn.send(200, read_file(store_.root / "static/app.js"), "text/javascript; charset=utf-8");
         if (path == "/static/styles.css")
             co_return co_await conn.send(200, read_file(store_.root / "static/styles.css"), "text/css; charset=utf-8");
     }
     if (get && path == "/api/health") {
-        Json result = {{"status", "ok"}, {"product", "mavi_vllm管理平台"}};
+        Json result = {{"status", "ok"}, {"product", "mavi-vllm Management Platform"}};
         co_return co_await conn.json(200, std::move(result));
     }
     if (post && path == "/api/login") co_return co_await login(conn);

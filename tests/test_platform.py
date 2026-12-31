@@ -221,7 +221,9 @@ class PlatformTests(unittest.TestCase):
     def test_auth_origin_csrf_and_session_rotation(self):
         status, html, headers = request(self.admin_port, "GET", "/")
         self.assertEqual(status, 200)
+        self.assertIn(b"/static/i18n.js", html)
         self.assertIn(b"/static/app.js", html)
+        self.assertEqual(request(self.admin_port, "GET", "/static/i18n.js")[0], 200)
         self.assertIn("Content-Security-Policy", headers)
         self.assertEqual(request(self.admin_port, "GET", "/api/overview")[0], 401)
         host = f"new-host.test:{self.admin_port}"

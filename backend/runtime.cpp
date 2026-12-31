@@ -73,7 +73,7 @@ Task<std::string> command(std::vector<std::string> args, int seconds = 12) {
             auto size = read(child.read_fd, buffer.data(), buffer.size());
             if (size <= 0) break;
             output.append(buffer.data(), size);
-            if (output.size() > 1024 * 1024) throw std::runtime_error("系统命令输出超过上限。");
+            if (output.size() > 1024 * 1024) throw std::runtime_error("System command output exceeded limit.");
         }
         int status = 0;
         auto finished = waitpid(child.pid, &status, WNOHANG);
@@ -83,10 +83,10 @@ Task<std::string> command(std::vector<std::string> args, int seconds = 12) {
             for (ssize_t size; (size = read(child.read_fd, buffer.data(), buffer.size())) > 0;)
                 output.append(buffer.data(), size);
             if (WIFEXITED(status) && WEXITSTATUS(status) == 0) co_return output;
-            throw std::runtime_error(output.empty() ? "系统操作失败。" : output.substr(0, 300));
+            throw std::runtime_error(output.empty() ? "System operation failed." : output.substr(0, 300));
         }
         if (finished < 0 && errno != EINTR) throw std::system_error(errno, std::generic_category());
-        if (Clock::now() >= until) throw std::runtime_error("系统操作超时，请查看运行日志。");
+        if (Clock::now() >= until) throw std::runtime_error("System operation timed out. Check service logs.");
         timer.expires_after(25ms);
         co_await timer.async_wait(use_awaitable);
     }
@@ -348,7 +348,7 @@ Task<> Runtime::monitor() {
         Json snapshot = {{"created", tick}, {"gpu_used", 0}, {"gpu_total", 0}, {"gpu_util", 0},
                          {"gpu_temp", 0}, {"gpu_power", 0}, {"cpu", 0}, {"ram_used", 0}, {"ram_total", 0},
                          {"disk_free", 0}, {"output_tps", 0}, {"input_tps", 0}, {"running", 0},
-                         {"waiting", 0}, {"kv_usage", 0}, {"gpu_name", "GPU 状态暂不可用"},
+                         {"waiting", 0}, {"kv_usage", 0}, {"gpu_name", "GPU telemetry unavailable"},
                          {"compute_cap", ""}, {"gpu_arch", ""}};
         system_snapshot(snapshot, previous_total, previous_idle);
         try {
@@ -444,7 +444,7 @@ Task<> Runtime::monitor() {
                         auto config = store_.applied(store_.config());
                         store_.calibrate(Json{{"kv_tokens", metrics.kv_tokens}, {"concurrency", config.at("concurrency")},
                             {"context_length", config.at("context_length")}, {"measured_at", tick},
-                            {"source", "当前配置启动后实测 · 视觉 + MTP"}});
+                            {"source", "Measured on startup · Vision + MTP"}});
                     }
                     store_.execute("INSERT OR REPLACE INTO samples VALUES (?,?)", {tick, snapshot.dump()});
                     store_.execute("DELETE FROM samples WHERE created<?", {tick - 7 * 86400});
@@ -462,7 +462,7 @@ Task<> Runtime::monitor() {
 
 Task<> Runtime::control(std::string action) {
     if (action != "start" && action != "stop" && action != "restart" && action != "enable" && action != "disable")
-        throw std::invalid_argument("无效操作。");
+        throw std::invalid_argument("Invalid action.");
     auto systemctl = env("MAVI_SYSTEMCTL", "/usr/bin/systemctl");
     auto sudo = env("MAVI_SUDO", "/usr/bin/sudo");
     auto args = [&](const std::string& action) {
