@@ -1,50 +1,50 @@
-# mavi-vllm 管理平台
+# mavi-vllm Management Platform
 
-mavi-vllm 是部署在 Ubuntu 上的 vLLM 管理平台。管理员可以在浏览器里启停模型、调整显存相关参数、验证文本与图片推理，并为不同客户端分配 API Key。客户端通过 OpenAI 兼容接口调用本机模型。
+`mavi-vllm` is a single-host Ubuntu management platform for local LLM/VLM inference supporting **NVIDIA RTX 40 Series (Ada Lovelace / SM 8.9)**, **NVIDIA RTX 50 Series (Blackwell / SM 12.0)**, and **AMD Strix Halo (`gfx1151`)** across both **`vLLM`** and **`llama.cpp`** backends. Administrators can start/stop the model, tune VRAM-aware concurrency and context settings, test text and image inference in the browser, and issue per-client API keys. Clients connect through a standard OpenAI-compatible API.
 
-![运行概览显示模型状态、GPU 显存和启停操作](docs/images/overview.jpg)
+![Overview dashboard showing model status, GPU VRAM usage, and lifecycle controls](docs/images/overview.jpg)
 
-截图来自已有部署。模型名称、接口地址和统计数据以实际运行界面为准。
+Screenshots are from an earlier reference deployment. Model names, endpoints, GPU badges, and metrics reflect the live host at runtime.
 
-## 功能与界面
+## Features & Console
 
-| 功能 | 可以做什么 |
+| Section | Capabilities |
 | --- | --- |
-| 运行概览 | 启动、停止或重启模型。停止推理可释放模型占用的 GPU 显存，管理网页继续在线。 |
-| 推理配置 | 设置对外模型名、并发数、上下文长度、思考策略和开机加载。调整并发后，页面会根据机器容量填入建议上下文。 |
-| 在线调试 | 直接发送文本或单张图片，查看流式回复和 token 用量。部署的模型支持视觉理解与 MTP。 |
-| API 访问 | 创建多个独立 API Key，按客户端查看调用次数、停用或撤销访问。 |
-| 监控与账户 | 查看请求量、成功率、吞吐、延迟和运行日志，导出 CSV，修改管理密码。 |
+| Overview | Start, stop, or restart inference. Stopping inference releases GPU VRAM while keeping the management console online. Dynamically displays GPU model, compute capability (`SM 8.9` / `SM 12.0` / `gfx1151`), VRAM usage, and active backend (`vLLM` / `llama.cpp`). |
+| Inference Settings | Configure external model alias, concurrency (`1–8`), context length, thinking policy, and boot autostart. Changing concurrency autofills recommended context length based on VRAM tier and measured KV capacity. |
+| Playground | Send text or single-image prompts directly from the browser with streaming responses and token usage. Supports vision understanding and MTP acceleration. |
+| API Access | Create multiple independent API keys, track per-key call counts, and disable or revoke keys immediately. |
+| Observability & Security | View request counts, success rate, throughput, latency, P95, TTFT, MTP acceptance, and engine logs; export CSV; rotate the admin password. |
 
-### 推理配置
+### Inference Settings
 
-选择快捷档位或手动输入 1–8 的整数并发数，再按页面给出的容量上限设置上下文。运行中修改并发或上下文会重新加载模型。
+Pick a quick concurrency preset or enter any integer concurrency `1–8`, then set context length within the host's capacity bound. Updating concurrency or context while running reloads the inference engine.
 
-![推理配置显示自定义并发和上下文、容量建议及开机加载开关](docs/images/inference-settings.jpg)
+![Inference settings showing custom concurrency/context, capacity recommendations, and autostart toggle](docs/images/inference-settings.jpg)
 
-### 在线调试
+### Playground
 
-模型就绪后可以直接发送问题，或添加一张图片并说明要识别的内容。
+Once the engine is ready, send text prompts or attach an image to verify multimodal inference and streaming output.
 
-![在线调试中模型回答文本问题，输入区提供添加图片按钮](docs/images/playground.jpg)
+![Playground showing model response and image attachment control](docs/images/playground.jpg)
 
-### API Key 管理
+### API Key Management
 
-为每个客户端创建独立密钥。自定义值留空时，平台会生成密钥。
+Create isolated credentials per client or application. Leave the custom value blank to auto-generate a secure key.
 
-![添加 API Key 对话框，包含密钥名称和可选的自定义值](docs/images/add-api-key.jpg)
+![Add API Key dialog with key name and optional custom value](docs/images/add-api-key.jpg)
 
-## 访问与调用
+## Endpoints & Usage
 
-| 用途 | 地址 |
+| Purpose | Address |
 | --- | --- |
-| 局域网管理网页 | `http://<Ubuntu-IP>:20204/` |
-| Ubuntu 本机管理网页 | `http://127.0.0.1:20204/` |
-| OpenAI 兼容 API Base URL | `http://<Ubuntu-IP>/v1` |
+| LAN Management Console | `http://<Ubuntu-IP>:20204/` |
+| Local Management Console | `http://127.0.0.1:20204/` |
+| OpenAI-Compatible API Base URL | `http://<Ubuntu-IP>/v1` (or `http://<Ubuntu-IP>:18080/v1` in co-deployment mode) |
 
-将 `<Ubuntu-IP>` 替换为服务器当前地址。登录后，从「API 访问」复制 Base URL 和已启用的 API Key，并使用「运行概览」显示的模型名。本仓库的部署配置默认使用 `liuxing`，截图展示的是早期部署的模型别名。
+Replace `<Ubuntu-IP>` with your server's IP address. After signing in, copy the Base URL and an enabled API key from **API Access**, and use the model alias shown on **Overview** (defaults to `liuxing`).
 
-下面的示例假定当前终端已设置 `MAVI_API_KEY`。如果界面上的模型名称不同，请替换请求中的 `model`。
+The example below assumes `MAVI_API_KEY` is exported in your shell:
 
 ```bash
 MAVI_BASE_URL='http://<Ubuntu-IP>/v1'
@@ -52,16 +52,16 @@ MAVI_BASE_URL='http://<Ubuntu-IP>/v1'
 curl "$MAVI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $MAVI_API_KEY" \
   -H 'Content-Type: application/json' \
-  --data '{"model":"liuxing","messages":[{"role":"user","content":"你好，请介绍一下你自己。"}]}'
+  --data '{"model":"liuxing","messages":[{"role":"user","content":"Hello, please introduce yourself."}]}'
 ```
 
-使用 HTTP 的部署应限制在可信网络内。首次登录后，可在「账户安全」更新管理密码。
+Restrict HTTP deployments to trusted networks and change the default `admin` password under **Account Security** after first login.
 
-## 部署与运维
+## Deployment & Operations
 
-管理服务和 API 网关使用同一个 C++20 可执行文件，以独立的 systemd 服务运行。模型由 vLLM 的 Python 环境加载。部署脚本面向已准备好 NVIDIA 驱动、vLLM、兼容的 GGUF 加载组件、模型权重和 systemd 推理服务的 Ubuntu 主机。
+The management console, API gateway, and engine launcher share a single C++20 binary (`mavi-vllm-backend`) run as three independent `systemd` services.
 
-### 构建与隔离测试
+### Build & Isolated Tests
 
 ```bash
 sudo apt install build-essential cmake libboost-dev libssl-dev libsqlite3-dev nlohmann-json3-dev
@@ -70,15 +70,13 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
-后台测试用 Python 3 启动本地 C++ 进程和模拟推理服务。安装 `python3-cryptography` 可额外验证与旧版 SQLite 密钥的双向兼容。测试在临时目录运行。
+Backend tests launch local C++ processes against loopback mock engines in temporary directories. Installing `python3-cryptography` additionally verifies bidirectional compatibility with legacy SQLite Fernet keys.
 
-### 安装或升级
+### Quick Deployment & Guides
 
-核对脚本中的用户、目录和服务名。升级前备份三个服务单元和现有 `data/platform.sqlite3`、`data/secret.key`。在目标主机的应用目录执行 `sudo bash scripts/install-system.sh`，脚本构建并安装二进制，然后切换服务入口。既有数据库及密钥格式可以直接沿用。升级会短暂中断请求，并按升级前状态决定是否重新启动模型。
-
-- [运维说明](OPERATIONS.txt)记录模型文件、服务路径、配置范围和验证方式。
-- [RTX 40 / RTX 50 架构适配指南](docs/NVIDIA_RTX_40_50.md)说明 Ada Lovelace（SM 8.9）与 Blackwell（SM 12.0）的驱动/CUDA 要求、多显存档位、`vLLM`/`llama.cpp` 双后端构建与共部署安装脚本（[`scripts/install-nvidia-rtx.sh`](scripts/install-nvidia-rtx.sh)）。
-- [AMD Strix Halo 适配说明](docs/AMD_STRIX_HALO.md)记录 `gfx1151` 统一内存平台的 `llama.cpp` Vulkan 部署方案。
-- [systemd 部署脚本](scripts/install-system.sh)配置默认 24 GB 单机管理网页、API 网关和推理服务。
-- [`backend/`](backend/)包含管理 API、推理网关和模型启动器，[`static/`](static/)包含网页界面。
-- [`tests/`](tests/)包含前端交互、后端逻辑和模型集成测试。已安装开发依赖时可运行 `npm run test:ui`。
+- [RTX 40 / RTX 50 Quick Deployment Guide](docs/NVIDIA_RTX_40_50.md): Driver/CUDA matrix for Ada Lovelace (`SM 8.9`) and Blackwell (`SM 12.0`), VRAM capacity tiers (`16G/24G/32G/48G`), dual-arch `vLLM`/`llama.cpp` builds, conflict-free co-deployment (`--preset codeploy`), one-command deployment ([`scripts/quick-deploy-rtx.sh`](scripts/quick-deploy-rtx.sh)), and E2E verification ([`scripts/verify-deployment.sh`](scripts/verify-deployment.sh)).
+- [AMD Strix Halo Guide](docs/AMD_STRIX_HALO.md): `gfx1151` unified-memory `llama.cpp` Vulkan deployment ([`scripts/install-amd-strix-halo.sh`](scripts/install-amd-strix-halo.sh)).
+- [Operations Reference](OPERATIONS.txt): Original reference host parameters, model paths, validation artifacts, and production boundaries.
+- [Legacy Single-Host Installer](scripts/install-system.sh): Default 24 GB single-host vLLM systemd setup.
+- [`backend/`](backend/): Management API, OpenAI gateway, SQLite store, and engine launcher; [`static/`](static/): Management web UI.
+- [`tests/`](tests/): Backend, NVIDIA script, frontend (`npm run test:ui`), and live validation suites.
