@@ -525,7 +525,8 @@ class PlatformTests(unittest.TestCase):
         server.chmod(0o755)
         model_dir = root / "models/Qwen4-35B-A3B-GGUF"
         result = subprocess.run([str(BACKEND), "engine"],
-                                env={**env, "MAVI_INFERENCE_ROOT": str(inference), "MAVI_MODEL_DIR": str(model_dir)},
+                                env={**env, "MAVI_INFERENCE_ROOT": str(inference), "MAVI_MODEL_DIR": str(model_dir),
+                                     "MAVI_LLAMA_CACHE_REUSE": "256"},
                                 check=True, capture_output=True, text=True)
         payload = json.loads(result.stdout)
         args = payload["args"]
@@ -534,6 +535,7 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(args[args.index("--ctx-size") + 1], "16384")
         self.assertEqual(args[args.index("--image-max-tokens") + 1], "1024")
         self.assertEqual(args[args.index("--device") + 1], "Vulkan0")
+        self.assertEqual(args[args.index("--cache-reuse") + 1], "256")
         self.assertIn("--ple", args)
         self.assertIn("--mmproj", args)
         self.assertIn("--metrics", args)

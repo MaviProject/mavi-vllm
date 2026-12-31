@@ -39,8 +39,24 @@ While preserving full NVIDIA (`vLLM` and `llama.cpp` CUDA) compatibility, this b
 | `MAVI_CAPACITY_TIER` | unset (`strix-halo-64g` on AMD) | VRAM capacity tier |
 | `MAVI_LLAMA_SERVER` | `<MAVI_INFERENCE_ROOT>/llama.cpp/build/bin/llama-server` | Path to `llama-server` |
 | `MAVI_MODEL_DIR` | `/home/meteor/models/Qwen4-35B-A3B-GGUF` | Model weight directory |
-| `MAVI_LLAMA_DEVICE` | unset (`Vulkan0` on AMD) | Explicit hardware device binding |
+| `MAVI_LLAMA_DEVICE` | unset (`Vulkan0` on AMD) | Explicit hardware device binding (`Vulkan0` or `ROCm0`) |
+| `MAVI_LLAMA_ACCEL` | `vulkan` (`rocm` optional) | Selects Vulkan RADV or ROCm HIP (`build-rocm/bin/llama-server`) |
+| `MAVI_LLAMA_CACHE_REUSE` | `256` (in AMD installer) | Minimum token prefix length for KV slot cache reuse (`0` to disable) |
 | `MAVI_ENABLE_MTP` | `1` | Enables MTP speculative decoding (`0` to disable) |
+
+## Accelerated 3-Stage Image Filtering Pipeline
+
+For high-throughput secondary image filtering, use [scripts/image_filter_pipeline.py](../scripts/image_filter_pipeline.py):
+
+- **Stage 0 (CPU parallel, zero GPU)**: rejects corrupt, undersized, dark/overexposed, flat, blurry (Laplacian variance), and near-duplicate (dHash) images in milliseconds on the idle 16-core Zen 5 CPU.
+- **Stage 1 (`512×512` 32px-aligned JPEG Q85)**: screens remaining images concurrently via `/v1/chat/completions` with a fixed system prompt prefix (`--cache-reuse 256`) and ultra-compact JSON output (`{"p":0|1|2,"c":"..."}`).
+- **Stage 2 (`1024×1024` JPEG Q90)**: escalates only borderline (`p=2`) images for full-detail review.
+
+```bash
+python3 scripts/image_filter_pipeline.py /path/to/images \
+  --gateway http://127.0.0.1:80 --api-key "<API_KEY>" \
+  --concurrency 4 --output-jsonl /tmp/filter_results.jsonl
+```
 
 ## Build, Test & Install
 

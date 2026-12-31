@@ -546,7 +546,14 @@ Task<std::string> Runtime::logs() {
         auto total_ctx = std::max(context, context * concurrency);
         auto max_img_tokens = std::clamp(pixels / 1024, 64, 1024);
         auto accel = env("MAVI_LLAMA_ACCEL", "");
-        if (accel != "cuda" && !std::getenv("GGML_VK_VISIBLE_DEVICES")) setenv("GGML_VK_VISIBLE_DEVICES", "0", 0);
+        if (accel != "cuda" && accel != "rocm" && accel != "hip" && !std::getenv("GGML_VK_VISIBLE_DEVICES"))
+            setenv("GGML_VK_VISIBLE_DEVICES", "0", 0);
+        if (accel == "rocm" || accel == "hip") {
+            auto rocm_libs = env("MAVI_ROCM_LIB_DIR", "");
+            if (rocm_libs.empty() && std::filesystem::is_directory("/opt/rocm/lib", ec))
+                rocm_libs = "/opt/rocm/lib";
+            if (!rocm_libs.empty()) prepend_env_path("LD_LIBRARY_PATH", rocm_libs);
+        }
         setenv("CUDA_DEVICE_ORDER", "PCI_BUS_ID", 0);
         if (auto cuda_visible = env("MAVI_CUDA_VISIBLE_DEVICES", ""); !cuda_visible.empty())
             setenv("CUDA_VISIBLE_DEVICES", cuda_visible.c_str(), 1);
@@ -581,6 +588,10 @@ Task<std::string> Runtime::logs() {
         if (auto cache_v = env("MAVI_LLAMA_CACHE_TYPE_V", ""); !cache_v.empty()) {
             args.push_back("--cache-type-v");
             args.push_back(cache_v);
+        }
+        if (auto cache_reuse = env("MAVI_LLAMA_CACHE_REUSE", ""); !cache_reuse.empty() && cache_reuse != "0") {
+            args.push_back("--cache-reuse");
+            args.push_back(cache_reuse);
         }
         if (auto threads = env("MAVI_LLAMA_THREADS", ""); !threads.empty()) {
             args.push_back("--threads");

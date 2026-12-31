@@ -11,6 +11,15 @@ engine="${MAVI_ENGINE_UNIT:-mavi-llamacpp.service}"
 capacity_tier="${MAVI_CAPACITY_TIER:-strix-halo-96g}"
 target_gpu_mem_gib="${MAVI_TARGET_GPU_MEM_GIB:-96}"
 kv_cache_type="${MAVI_LLAMA_CACHE_TYPE:-q8_0}"
+cache_reuse="${MAVI_LLAMA_CACHE_REUSE:-256}"
+llama_accel="${MAVI_LLAMA_ACCEL:-vulkan}"
+if [ "$llama_accel" = "rocm" ] || [ "$llama_accel" = "hip" ]; then
+  llama_server_bin="${MAVI_LLAMA_SERVER:-$inference/llama.cpp/build-rocm/bin/llama-server}"
+  llama_device="${MAVI_LLAMA_DEVICE:-ROCm0}"
+else
+  llama_server_bin="${MAVI_LLAMA_SERVER:-$inference/llama.cpp/build/bin/llama-server}"
+  llama_device="${MAVI_LLAMA_DEVICE:-Vulkan0}"
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Please run as root (e.g. sudo bash scripts/install-amd-strix-halo.sh)" >&2
@@ -257,10 +266,13 @@ Environment=MAVI_ENGINE_UNIT=$engine
 Environment=MAVI_CAPACITY_TIER=$capacity_tier
 Environment=MAVI_INFERENCE_ROOT=$inference
 Environment=MAVI_MODEL_DIR=$model_dir
+Environment=MAVI_LLAMA_ACCEL=$llama_accel
+Environment=MAVI_LLAMA_SERVER=$llama_server_bin
 Environment=GGML_VK_VISIBLE_DEVICES=0
-Environment=MAVI_LLAMA_DEVICE=Vulkan0
+Environment=MAVI_LLAMA_DEVICE=$llama_device
 Environment=MAVI_LLAMA_CACHE_TYPE_K=$kv_cache_type
 Environment=MAVI_LLAMA_CACHE_TYPE_V=$kv_cache_type
+Environment=MAVI_LLAMA_CACHE_REUSE=$cache_reuse
 Environment=MAVI_ENABLE_MTP=1
 ExecStart=$binary engine
 Restart=on-failure
@@ -300,7 +312,7 @@ systemctl is-active --quiet mavi-vllm-gateway.service
 model_file="$model_dir/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
 ple_file="$model_dir/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
 mmproj_file="$model_dir/mmproj-BF16.gguf"
-llama_bin="$inference/llama.cpp/build/bin/llama-server"
+llama_bin="$llama_server_bin"
 
 if [ "$engine_running" -eq 1 ] && [ -x "$llama_bin" ] && [ -f "$model_dir/.DOWNLOAD_VERIFIED" ] && \
    [ -f "$model_file" ] && [ -f "$ple_file" ] && [ -f "$mmproj_file" ]; then
