@@ -77,6 +77,8 @@ ctest --test-dir build --output-on-failure
 核对脚本中的用户、目录和服务名。升级前备份三个服务单元和现有 `data/platform.sqlite3`、`data/secret.key`。在目标主机的应用目录执行 `sudo bash scripts/install-system.sh`，脚本构建并安装二进制，然后切换服务入口。既有数据库及密钥格式可以直接沿用。升级会短暂中断请求，并按升级前状态决定是否重新启动模型。
 
 - [运维说明](OPERATIONS.txt)记录模型文件、服务路径、配置范围和验证方式。
-- [systemd 部署脚本](scripts/install-system.sh)配置管理网页、API 网关和推理服务。
+- [RTX 40 / RTX 50 架构适配指南](docs/NVIDIA_RTX_40_50.md)说明 Ada Lovelace（SM 8.9）与 Blackwell（SM 12.0）的驱动/CUDA 要求、多显存档位、`vLLM`/`llama.cpp` 双后端构建与共部署安装脚本（[`scripts/install-nvidia-rtx.sh`](scripts/install-nvidia-rtx.sh)）。
+- [AMD Strix Halo 适配说明](docs/AMD_STRIX_HALO.md)记录 `gfx1151` 统一内存平台的 `llama.cpp` Vulkan 部署方案。
+- [systemd 部署脚本](scripts/install-system.sh)配置默认 24 GB 单机管理网页、API 网关和推理服务。
 - [`backend/`](backend/)包含管理 API、推理网关和模型启动器，[`static/`](static/)包含网页界面。
 - [`tests/`](tests/)包含前端交互、后端逻辑和模型集成测试。已安装开发依赖时可运行 `npm run test:ui`。

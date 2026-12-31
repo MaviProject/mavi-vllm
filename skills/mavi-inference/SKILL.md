@@ -14,10 +14,10 @@ description: 修改 mavi-vllm 推理运行逻辑，包括 systemctl 启停、保
 
 ## 容量与运行约束
 
-- [backend/store.cpp](../../backend/store.cpp) 的 `envelope` 在 `1/2/4/8` 档的总 token 预算间插值，再除以并发数。档位上限为 `24576/12288/6144/1024`，属于这台部署机器的验证边界。
+- [backend/store.cpp](../../backend/store.cpp) 的 `envelope` 在 `1/2/4/8` 档的总 token 预算间插值，再除以并发数。默认档位（`nvidia-24g`）上限为 `24576/12288/6144/1024`，并支持通过 `MAVI_CAPACITY_TIER` 切换 `nvidia-16g`（`16384/8192/4096/1024`）、`nvidia-32g`（`32768/24576/12288/4096`）、`nvidia-48g`（`32768/32768/16384/8192`）与 `strix-halo-64g`（`32768/32768/16384/8192`），适配 RTX 40/50 不同显存规格。
 - `profile` 用 KV 实测或估算收紧上限，按 `85% / 并发` 计算上限，按 `75% / 并发` 计算建议值并向下取整到 1024 token，最后受档位和最小上下文约束。`calibration` 保存当前测量，`capacity_profiles` 保留达到档位边界的测量，避免小上下文实测覆盖大上下文参考。改算法时一起核对 `/api/recommendations`、`/api/settings` 及前端上限提示。
-- `image_max_pixels` 按上下文缩放上限，`1K` 时为 `262144`，全局最多 `1048576`。启动器限制每请求一张图片、零视频，并配置 GGUF 视觉投影、MTP、`0.90` 显存预算、1024 token 分块预填充和 eager 模式。
-- 公开模型名和思考开关由网关即时应用。内部名称由 `store.hpp` 定义，模型目录由 `launch_engine` 解析。默认 vLLM 只监听 `127.0.0.1:8000`，通过共享的内部 Key 与网关对接。
+- `image_max_pixels` 按上下文缩放上限，`1K` 时为 `262144`，全局最多 `1048576`。`vLLM` 后端支持 `MAVI_CUDA_HOME`（自动探测 `cu13`/`cu12`/`/usr/local/cuda`）、`MAVI_GPU_MEMORY_UTILIZATION`、`MAVI_VLLM_KV_CACHE_DTYPE`（如 RTX 40/50 原生 `fp8`）、`MAVI_VLLM_ATTENTION_BACKEND`、`MAVI_VLLM_ENFORCE_EAGER` 与 `MAVI_MAX_IMAGES_PER_PROMPT`；`llama.cpp` 后端支持自动识别 `liuxing` 目录结构、`cuda-libs` 加载、KV 量化（`MAVI_LLAMA_CACHE_TYPE_K/V`）与 `--spec-draft-model`。
+- 公开模型名和思考开关由网关即时应用。内部名称由 `store.hpp` 定义，模型目录由 `launch_engine` 解析。默认推理只监听 `127.0.0.1:${MAVI_UPSTREAM_PORT:-8000}`，通过共享的内部 Key 与网关对接。`Runtime::monitor` 同时采集 `nvidia-smi` 的 `compute_cap` 并映射为架构标签（如 `Ada Lovelace (SM 8.9)`、`Blackwell (SM 12.0)`）。
 
 ## 验证范围
 

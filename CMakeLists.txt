@@ -24,5 +24,7 @@ if(BUILD_TESTING)
         add_test(NAME platform
             COMMAND ${CMAKE_COMMAND} -E env MAVI_BACKEND_BINARY=$<TARGET_FILE:mavi-backend>
                 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_platform.py)
+        add_test(NAME nvidia_scripts
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nvidia_scripts.py)
     endif()
 endif()

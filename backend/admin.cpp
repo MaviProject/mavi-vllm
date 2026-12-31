@@ -8,6 +8,7 @@
 #include <cctype>
 #include <ctime>
 #include <optional>
+#include <unistd.h>
 
 namespace mavi {
 namespace {
@@ -124,6 +125,12 @@ std::string csv_field(const Json& value) {
         result += c;
     }
     return result + '"';
+}
+
+std::string local_hostname() {
+    char host[256]{};
+    if (gethostname(host, sizeof(host) - 1) == 0 && host[0] != '\0') return host;
+    return "mavi-host";
 }
 }
 
@@ -381,6 +388,10 @@ Task<> Admin::handle(Connection& conn) {
         result["runtime"] = runtime_.snapshot();
         result["config"] = store_.config();
         result["applied"] = store_.meta("applied_config", Json::object());
+        result["gateway_port"] = gateway_port_;
+        result["engine_backend"] = env("MAVI_ENGINE_BACKEND", "vllm");
+        result["capacity_tier"] = capacity_tier_name();
+        result["hostname"] = local_hostname();
         co_return co_await conn.json(200, std::move(result));
     }
     if (get && path == "/api/recommendations") co_return co_await conn.json(200, store_.recommendations());

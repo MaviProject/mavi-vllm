@@ -1,8 +1,10 @@
 """Reduce temporary GGUF loader GPU copies; fail closed on upstream drift."""
 from pathlib import Path
+import os
 import shutil
 
-package=Path('/home/mavi/inference/src/vllm-gguf-plugin-e454affe0ca23c9dc8754ec3033270cb30622ed5/vllm_gguf_plugin')
+inference_root=Path(os.environ.get('MAVI_INFERENCE_ROOT','/home/mavi/inference'))
+package=inference_root/'src/vllm-gguf-plugin-e454affe0ca23c9dc8754ec3033270cb30622ed5/vllm_gguf_plugin'
 p=package/'quantization/params.py'
 text=p.read_text()
 old='''    loaded_weight = _clone_loaded_weight(loaded_weight).to(device=param.device)

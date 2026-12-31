@@ -19,6 +19,7 @@ inline constexpr auto body_limit = 25 * 1024 * 1024;
 double now();
 std::string env(const char* name, std::string fallback);
 std::string engine_unit_name();
+std::string capacity_tier_name();
 std::string read_file(const std::filesystem::path& path);
 Json parse_json(std::string_view input);
 int image_max_pixels(int context);

@@ -540,6 +540,132 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(args[args.index("-ot") + 1], "per_layer_token_embd=CPU")
         self.assertTrue(args[args.index("--api-key") + 1].startswith("sk-internal-"))
 
+    def test_nvidia_rtx40_rtx50_monitoring_tiers_and_launchers(self):
+        root = self.root / "rtx50"
+        shutil.copytree(ROOT / "static", root / "static")
+        admin_port, gateway_port = free_port(), free_port()
+        while gateway_port == admin_port:
+            gateway_port = free_port()
+        smi = root / "nvidia-smi"
+        smi.write_text(
+            "#!/bin/sh\n"
+            "printf 'NVIDIA GeForce RTX 5090, 575.51.03, 19388, 32607, 42, 58, 215.4, 12.0\\n'\n"
+        )
+        smi.chmod(0o755)
+        env = {
+            **self.env,
+            "MAVI_PLATFORM_ROOT": str(root),
+            "MAVI_ADMIN_PORT": str(admin_port),
+            "MAVI_GATEWAY_PORT": str(gateway_port),
+            "MAVI_UPSTREAM_PORT": str(free_port()),
+            "MAVI_CAPACITY_TIER": "nvidia-32g",
+            "MAVI_ENGINE_BACKEND": "llamacpp",
+            "MAVI_NVIDIA_SMI": str(smi),
+            "MAVI_CUDA_VISIBLE_DEVICES": "0",
+        }
+        self.start_backend("admin", admin_port, "/api/health", env)
+        auth = self.login(port=admin_port)
+        view = eventually(lambda: (v := request(admin_port, "GET", "/api/overview", headers=auth)[1])
+                          ["runtime"]["hardware"].get("gpu_total", 0) > 0 and v)
+        hw = view["runtime"]["hardware"]
+        self.assertEqual(hw["gpu_name"], "NVIDIA GeForce RTX 5090")
+        self.assertEqual(hw["compute_cap"], "12.0")
+        self.assertEqual(hw["gpu_arch"], "Blackwell (SM 12.0)")
+        self.assertEqual(int(hw["gpu_total"]), 32607)
+        self.assertEqual(view["gateway_port"], gateway_port)
+        self.assertEqual(view["engine_backend"], "llamacpp")
+        self.assertEqual(view["capacity_tier"], "nvidia-32g")
+        self.assertTrue(view["hostname"])
+        recs = request(admin_port, "GET", "/api/recommendations", headers=auth)[1]
+        self.assertEqual(recs["tier"], "nvidia-32g")
+        profiles = {p["concurrency"]: p for p in recs["custom_profiles"]}
+        self.assertEqual(profiles[1]["max_context"], 32768)
+        self.assertEqual(profiles[2]["max_context"], 24576)
+        self.assertEqual(profiles[4]["max_context"], 12288)
+        self.assertEqual(profiles[8]["max_context"], 4096)
+
+        # Verify CUDA llamacpp launcher with liuxing auto-layout, bundled cuda-libs, and KV quant
+        inference = root / "inference"
+        (inference / "cuda-libs").mkdir(parents=True)
+        server = inference / "llama.cpp/build/bin/llama-server"
+        server.parent.mkdir(parents=True)
+        server.write_text(
+            "#!/usr/bin/python3\nimport json,os,sys\n"
+            "print(json.dumps({'args':sys.argv[1:],'ld':os.environ.get('LD_LIBRARY_PATH',''),"
+            "'order':os.environ.get('CUDA_DEVICE_ORDER'),'vis':os.environ.get('CUDA_VISIBLE_DEVICES'),"
+            "'vk':os.environ.get('GGML_VK_VISIBLE_DEVICES')}))\n"
+        )
+        server.chmod(0o755)
+        model_dir = root / "models/liuxing"
+        model_dir.mkdir(parents=True)
+        (model_dir / "liuxing-UD-Q4_K_M.gguf").write_bytes(b"gguf")
+        (model_dir / "mmproj-liuxing-BF16.gguf").write_bytes(b"mmproj")
+        (model_dir / "mtp-liuxing-Q4_0.gguf").write_bytes(b"mtp")
+        res = subprocess.run(
+            [str(BACKEND), "engine"],
+            env={
+                **env,
+                "MAVI_INFERENCE_ROOT": str(inference),
+                "MAVI_MODEL_DIR": str(model_dir),
+                "MAVI_LLAMA_ACCEL": "cuda",
+                "MAVI_LLAMA_CACHE_TYPE_K": "q8_0",
+                "MAVI_LLAMA_CACHE_TYPE_V": "q8_0",
+            },
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(res.stdout)
+        args = payload["args"]
+        self.assertIsNone(payload["vk"])
+        self.assertEqual(payload["order"], "PCI_BUS_ID")
+        self.assertEqual(payload["vis"], "0")
+        self.assertIn(str(inference / "cuda-libs"), payload["ld"])
+        self.assertNotIn("--ple", args)
+        self.assertEqual(args[args.index("--model") + 1], str(model_dir / "liuxing-UD-Q4_K_M.gguf"))
+        self.assertEqual(args[args.index("--mmproj") + 1], str(model_dir / "mmproj-liuxing-BF16.gguf"))
+        self.assertEqual(args[args.index("--spec-draft-model") + 1], str(model_dir / "mtp-liuxing-Q4_0.gguf"))
+        self.assertEqual(args[args.index("--cache-type-k") + 1], "q8_0")
+        self.assertEqual(args[args.index("--cache-type-v") + 1], "q8_0")
+
+        # Verify vLLM launcher auto-detects cu12/Python 3.13 + RTX 40/50 FP8 KV & attention backend
+        cu12 = inference / "venv-vllm/lib/python3.13/site-packages/nvidia/cu12"
+        (cu12 / "lib").mkdir(parents=True)
+        vllm_bin = inference / "venv-vllm/bin/vllm"
+        vllm_bin.parent.mkdir(parents=True)
+        vllm_bin.write_text(
+            "#!/usr/bin/python3\nimport json,os,sys\n"
+            "print(json.dumps({'args':sys.argv[1:],'cuda_home':os.environ.get('CUDA_HOME'),"
+            "'attn':os.environ.get('VLLM_ATTENTION_BACKEND'),'ld':os.environ.get('LD_LIBRARY_PATH','')}))\n"
+        )
+        vllm_bin.chmod(0o755)
+        res_vllm = subprocess.run(
+            [str(BACKEND), "engine"],
+            env={
+                **env,
+                "MAVI_ENGINE_BACKEND": "vllm",
+                "MAVI_INFERENCE_ROOT": str(inference),
+                "MAVI_MODEL_DIR": str(model_dir),
+                "MAVI_VLLM_KV_CACHE_DTYPE": "fp8",
+                "MAVI_VLLM_ATTENTION_BACKEND": "FLASHINFER",
+                "MAVI_VLLM_ENFORCE_EAGER": "0",
+                "MAVI_MAX_IMAGES_PER_PROMPT": "3",
+                "MAVI_GPU_MEMORY_UTILIZATION": "0.85",
+            },
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        vpayload = json.loads(res_vllm.stdout)
+        vargs = vpayload["args"]
+        self.assertEqual(vpayload["cuda_home"], str(cu12))
+        self.assertEqual(vpayload["attn"], "FLASHINFER")
+        self.assertIn(str(cu12 / "lib"), vpayload["ld"])
+        self.assertNotIn("--enforce-eager", vargs)
+        self.assertEqual(vargs[vargs.index("--kv-cache-dtype") + 1], "fp8")
+        self.assertEqual(vargs[vargs.index("--gpu-memory-utilization") + 1], "0.85")
+        self.assertEqual(json.loads(vargs[vargs.index("--limit-mm-per-prompt") + 1])["image"], 3)
+
     def test_python_database_compatibility(self):
         try:
             from cryptography.fernet import Fernet

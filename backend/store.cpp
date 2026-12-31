@@ -16,21 +16,41 @@ namespace {
 const Json defaults = {{"served_model_name", model}, {"concurrency", 2}, {"context_length", 12288},
                        {"thinking_enabled", false}, {"autostart_inference", true}};
 constexpr std::array concurrency_levels{1, 2, 4, 8};
-constexpr std::array default_context_limits{24576, 12288, 6144, 1024};
-constexpr std::array strix_halo_context_limits{32768, 32768, 16384, 8192};
 
-bool is_strix_halo_tier() {
-    const char* tier = std::getenv("MAVI_CAPACITY_TIER");
-    return tier && std::string_view(tier) == "strix-halo-64g";
+struct CapacityTier {
+    std::string_view name;
+    std::array<int, 4> context_limits;
+    int default_kv_tokens;
+    std::string_view calibration_source;
+};
+
+constexpr CapacityTier tier_nvidia_16g{"nvidia-16g", {16384, 8192, 4096, 1024}, 20480,
+                                       "NVIDIA 16G 显存档位 · 视觉 + MTP"};
+constexpr CapacityTier tier_nvidia_24g{"nvidia-24g", {24576, 12288, 6144, 1024}, 35659,
+                                       "该主机视觉 + MTP 启动实测"};
+constexpr CapacityTier tier_nvidia_32g{"nvidia-32g", {32768, 24576, 12288, 4096}, 65536,
+                                       "NVIDIA 32G 显存档位 · 视觉 + MTP"};
+constexpr CapacityTier tier_nvidia_48g{"nvidia-48g", {32768, 32768, 16384, 8192}, 114688,
+                                       "NVIDIA 48G 显存档位 · 视觉 + MTP"};
+constexpr CapacityTier tier_strix_halo_64g{"strix-halo-64g", {32768, 32768, 16384, 8192}, 131072,
+                                           "AMD Strix Halo 64G VRAM · Qwen4-35B-A3B 视觉 + MTP"};
+
+const CapacityTier& active_capacity_tier() {
+    const char* raw = std::getenv("MAVI_CAPACITY_TIER");
+    std::string_view tier = raw ? std::string_view(raw) : std::string_view{};
+    if (tier == "strix-halo-64g") return tier_strix_halo_64g;
+    if (tier == "nvidia-16g" || tier == "rtx40-16g" || tier == "rtx50-16g") return tier_nvidia_16g;
+    if (tier == "nvidia-32g" || tier == "rtx40-32g" || tier == "rtx50-32g") return tier_nvidia_32g;
+    if (tier == "nvidia-48g" || tier == "rtx40-48g" || tier == "rtx50-48g") return tier_nvidia_48g;
+    return tier_nvidia_24g;
 }
 
 const std::array<int, 4>& active_context_limits() {
-    return is_strix_halo_tier() ? strix_halo_context_limits : default_context_limits;
+    return active_capacity_tier().context_limits;
 }
 
 Json default_calibration() {
-    if (is_strix_halo_tier()) return {{"kv_tokens", 131072}, {"concurrency", 1}};
-    return {{"kv_tokens", 35659}, {"concurrency", 1}};
+    return {{"kv_tokens", active_capacity_tier().default_kv_tokens}, {"concurrency", 1}};
 }
 
 struct Statement {
@@ -135,6 +155,10 @@ std::string env(const char* name, std::string fallback) {
 
 std::string engine_unit_name() {
     return env("MAVI_ENGINE_UNIT", std::string(engine_unit));
+}
+
+std::string capacity_tier_name() {
+    return std::string(active_capacity_tier().name);
 }
 
 std::string read_file(const std::filesystem::path& path) {
@@ -275,9 +299,7 @@ void Store::initialize() {
         }
         if (meta("calibration").is_null()) {
             auto calibration = default_calibration();
-            calibration["source"] = is_strix_halo_tier()
-                ? "AMD Strix Halo 64G VRAM · Qwen4-35B-A3B 视觉 + MTP"
-                : "该主机视觉 + MTP 启动实测";
+            calibration["source"] = std::string(active_capacity_tier().calibration_source);
             calibration["measured_at"] = now();
             set_meta("calibration", calibration);
         }
@@ -376,6 +398,7 @@ Json Store::recommendations() {
         all.push_back(std::move(p));
     }
     return {{"profiles", anchors}, {"custom_profiles", all}, {"calibration", calibration},
+            {"tier", capacity_tier_name()},
             {"limits", {{"min_concurrency", 1}, {"max_concurrency", 8}, {"min_context", 1024}, {"max_context", 32768}}},
             {"explanation", "快捷档位参考本机压测，自定义并发参考实测或相邻档位估算。"}};
 }

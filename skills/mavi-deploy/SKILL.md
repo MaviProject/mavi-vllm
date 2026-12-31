@@ -7,7 +7,7 @@ description: 在 Ubuntu 上安装、全新装机、迁移、升级、品牌化�
 
 ## 部署前核对
 
-- [scripts/install-system.sh](../../scripts/install-system.sh) 假定系统用户为 `mavi`，应用位于 `/home/mavi/mavi-vllm-platform`，推理 venv 位于 `/home/mavi/inference/venv-vllm/bin`。C++ 构建依赖见 [README.md](../../README.md)。启动器中的 CUDA 路径基于 Python 3.12（`venv-vllm/lib/python3.12/site-packages/nvidia/cu13`），迁移时统一核对脚本、unit、启动器及测试中的路径。
+- [scripts/install-system.sh](../../scripts/install-system.sh) 假定系统用户为 `mavi`，应用位于 `/home/mavi/mavi-vllm-platform`，推理 venv 位于 `/home/mavi/inference/venv-vllm/bin`。面向 **NVIDIA RTX 40（SM 8.9）与 RTX 50（SM 12.0）** 的多显存档位（`nvidia-16g`/`24g`/`32g`/`48g`）、双后端（`vllm` / `llamacpp`）及无端口冲突共部署，优先使用 [scripts/install-nvidia-rtx.sh](../../scripts/install-nvidia-rtx.sh) 与 [docs/NVIDIA_RTX_40_50.md](../../docs/NVIDIA_RTX_40_50.md)。启动器会自动探测 `MAVI_CUDA_HOME`、`venv-vllm/lib/python*/site-packages/nvidia/{cu13,cu12}` 与 `/usr/local/cuda`。
 - 目标需有 NVIDIA 驱动、适配的 vLLM/PyTorch/GGUF 插件与插件源码、`nvidia-smi` 和现有 `/etc/systemd/system/qwen3.8-vllm.service`。[backend/runtime.cpp](../../backend/runtime.cpp) 解析模型目录，默认 `/home/mavi/inference/models/liuxing`，包含 GGUF 主权重、视觉投影、MTP 权重和 `hf-config/`。现场可用 `data/production-qa/runtime-manifest.json` 核对版本和文件哈希。
 - 升级已有主机时记录当前启用状态与期望/已应用配置；备份应用、unit 与 drop-in、sudoers 和插件。SQLite WAL 下使用 SQLite backup API 备份 `data/platform.sqlite3`，并配套保存 `data/secret.key`。保留 `data/` 权限与服务用户归属。
 - 安装前核对端口 `20204/80/8000`、可信网络访问范围、sudoers 和服务命令。安装脚本会改写系统文件、打插件补丁并中断现有模型请求，按任务授权的目标执行。
@@ -24,9 +24,10 @@ description: 在 Ubuntu 上安装、全新装机、迁移、升级、品牌化�
    - 创建 `/home/mavi/inference/venv-vllm`，国内网络优先用阿里云 PyPI 镜像（`-i https://mirrors.aliyun.com/pypi/simple`）通过 `uv pip install` 安装 `vllm==0.33.0`、`gguf>=0.17.0`、`huggingface_hub>=1.26.0`、`setuptools>=77.0.3,<81.0.0`、`wheel`、`ninja`（避免默认 PyPI 或长连接限速导致大型 CUDA wheel 下载过慢）。
    - `vllm==0.33.0` 配套 `torch` 基于 CUDA 13.0，需将 `nvidia-cuda-nvcc`、`nvidia-cuda-crt`、`nvidia-cuda-cccl`、`nvidia-nvvm` 固定到 `13.0.*`，避免 13.5 编译器与 13.0 头文件或 `ptxas` PTX 版本冲突。
    - 补齐 `nvidia/cu13` 软链接以支持插件编译与 FlashInfer 运行时 JIT 链接：`cu13/lib/libcudart.so -> libcudart.so.13`、`cu13/lib64 -> lib`、`cu13/lib/stubs/libcuda.so -> /usr/lib/x86_64-linux-gnu/libcuda.so.1`。
-4. **编译 `vllm-gguf-plugin` 及 `vLLM 0.33.0` 兼容修补**：
-   - 克隆 `https://github.com/vllm-project/vllm-gguf-plugin.git` 至 `/home/mavi/inference/src/vllm-gguf-plugin-e454affe0ca23c9dc8754ec3033270cb30622ed5` 并检出 `e454affe0ca23c9dc8754ec3033270cb30622ed5`。
-   - 设置 `CUDA_HOME=.../nvidia/cu13`、`TORCH_CUDA_ARCH_LIST="8.9"`（RTX 4090）与 `MAX_JOBS=$(nproc)`，以 `uv pip install --no-build-isolation --no-deps -e .` 安装，避免为其他 GPU 架构重复编译。
+4. **编译 `vllm-gguf-plugin`（或 `llama.cpp` CUDA）及 `vLLM 0.33.0` 兼容修补**：
+   - 先执行 `bash scripts/detect-nvidia-gpu.sh` 核对目标显卡计算能力（RTX 40 为 `SM 8.9`，RTX 50 为 `SM 12.0` 且要求驱动 ≥ 570、CUDA ≥ 12.8）及推荐 `MAVI_CAPACITY_TIER`。
+   - **vLLM 后端**：克隆 `https://github.com/vllm-project/vllm-gguf-plugin.git` 至 `<MAVI_INFERENCE_ROOT>/src/vllm-gguf-plugin-e454affe0ca23c9dc8754ec3033270cb30622ed5` 并检出 `e454affe0ca23c9dc8754ec3033270cb30622ed5`。使用 `bash scripts/build-vllm-gguf-plugin.sh` 自动设定 `CUDA_HOME` 与 `TORCH_CUDA_ARCH_LIST="8.9;12.0+PTX"`（CUDA ≥ 12.8 时同时兼容 RTX 40 与 RTX 50；设为 `MAVI_PORTABLE_ARCHS=0` 可仅编译本机架构）并应用 `patch-loader-memory.py`。
+   - **llama.cpp CUDA 后端**：使用 `bash scripts/build-llamacpp-cuda.sh --bundle-cuda-libs` 编译双架构 Fatbin（`-DCMAKE_CUDA_ARCHITECTURES="89;120"`），适合离线/低带宽环境或与 `mavi-vision` 共享显存部署。
    - 应用两处与 `vLLM 0.33.0` / `transformers 5.x` 的兼容补丁：
      - `vllm_gguf_plugin/weights_adapter/qwen3_5.py`：`Qwen3_5Config`/`Qwen3_5MoeConfig` 增加 `try/except ImportError` 回退至 `transformers.models.qwen3_5*.configuration_qwen3_5*`。
      - `vllm_gguf_plugin/plugin.py`：`create_speculative_config` 在 `configured_model is None` 且主模型为 GGUF 时，先暂存并将 `target_model_config.model_weights` 置为 `None`，调用原方法让 MTP 从 `hf-config/` 解析配置，最后在 `finally` 恢复 `target_model_config.model_weights` 并回填 `config.draft_model_config.model_weights`。

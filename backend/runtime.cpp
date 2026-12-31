@@ -172,15 +172,73 @@ void system_snapshot(Json& snapshot, uint64_t& previous_total, uint64_t& previou
     if (!ec) snapshot["disk_free"] = double(disk.free) / (1 << 30);
 }
 
+std::string cuda_arch_label(std::string_view cap) {
+    if (cap.empty()) return {};
+    if (cap.starts_with("12.")) return "Blackwell (SM " + std::string(cap) + ")";
+    if (cap == "8.9") return "Ada Lovelace (SM 8.9)";
+    if (cap == "9.0") return "Hopper (SM 9.0)";
+    if (cap == "8.6" || cap == "8.0" || cap == "8.7") return "Ampere (SM " + std::string(cap) + ")";
+    return "CUDA (SM " + std::string(cap) + ")";
+}
+
 void gpu_snapshot(Json& snapshot, const std::string& output) {
     std::istringstream csv(output.substr(0, output.find('\n')));
-    std::array<std::string, 7> values;
-    for (auto& value : values)
-        if (!std::getline(csv, value, ',')) return;
-    snapshot["gpu_name"] = trim(values[0]);
-    snapshot["driver"] = trim(values[1]);
+    std::vector<std::string> values;
+    std::string field;
+    while (std::getline(csv, field, ',')) values.push_back(trim(field));
+    if (values.size() < 7) return;
+    snapshot["gpu_name"] = values[0];
+    snapshot["driver"] = values[1];
     std::array fields{"gpu_used", "gpu_total", "gpu_util", "gpu_temp", "gpu_power"};
-    for (size_t i = 0; i < fields.size(); ++i) snapshot[fields[i]] = numeric(trim(values[i + 2]));
+    for (size_t i = 0; i < fields.size(); ++i) snapshot[fields[i]] = numeric(values[i + 2]);
+    if (values.size() >= 8 && !values[7].empty() && values[7] != "N/A" && values[7] != "[N/A]") {
+        snapshot["compute_cap"] = values[7];
+        snapshot["gpu_arch"] = cuda_arch_label(values[7]);
+    }
+}
+
+void prepend_env_path(const char* name, const std::string& entry) {
+    if (entry.empty()) return;
+    const char* current = std::getenv(name);
+    if (!current || !*current) {
+        setenv(name, entry.c_str(), 1);
+        return;
+    }
+    std::string merged = entry + ":" + current;
+    setenv(name, merged.c_str(), 1);
+}
+
+std::filesystem::path detect_cuda_home(const std::filesystem::path& inference_root) {
+    auto override_home = env("MAVI_CUDA_HOME", "");
+    if (!override_home.empty()) return override_home;
+    std::error_code ec;
+    auto lib_dir = inference_root / "venv-vllm/lib";
+    if (std::filesystem::is_directory(lib_dir, ec)) {
+        std::vector<std::filesystem::path> pythons;
+        for (const auto& entry : std::filesystem::directory_iterator(lib_dir, ec)) {
+            auto name = entry.path().filename().string();
+            if (name.starts_with("python3.") && entry.is_directory(ec)) pythons.push_back(entry.path());
+        }
+        std::sort(pythons.rbegin(), pythons.rend());
+        for (const auto& py : pythons) {
+            for (const char* sub : {"site-packages/nvidia/cu13", "site-packages/nvidia/cu12"}) {
+                auto candidate = py / sub;
+                if (std::filesystem::is_directory(candidate, ec)) return candidate;
+            }
+        }
+    }
+    if (std::filesystem::is_directory("/usr/local/cuda", ec)) return "/usr/local/cuda";
+    return inference_root / "venv-vllm/lib/python3.12/site-packages/nvidia/cu13";
+}
+
+std::string primary_gpu_selector() {
+    auto selector = trim(env("MAVI_NVIDIA_GPU_INDEX", ""));
+    if (selector.empty()) selector = trim(env("MAVI_CUDA_VISIBLE_DEVICES", ""));
+    if (selector.empty()) return {};
+    auto comma = selector.find(',');
+    if (comma != selector.npos) selector = trim(selector.substr(0, comma));
+    if (selector.find_first_of(" \t\r\n") != selector.npos) return {};
+    return selector;
 }
 
 std::string read_sysfs(const std::filesystem::path& path) {
@@ -225,14 +283,16 @@ bool amdgpu_snapshot(Json& snapshot) {
     snapshot["gpu_util"] = numeric(read_sysfs(dev / "gpu_busy_percent"));
 
     auto custom_name = env("MAVI_GPU_NAME", "");
+    auto device_id = read_sysfs(dev / "device");
     if (!custom_name.empty()) {
         snapshot["gpu_name"] = custom_name;
     } else {
         auto product = read_sysfs(dev / "product_name");
         if (!product.empty()) snapshot["gpu_name"] = product;
-        else if (read_sysfs(dev / "device") == "0x1586") snapshot["gpu_name"] = "AMD Radeon 8060S (gfx1151)";
+        else if (device_id == "0x1586") snapshot["gpu_name"] = "AMD Radeon 8060S (gfx1151)";
         else snapshot["gpu_name"] = "AMD Radeon GPU (amdgpu)";
     }
+    snapshot["gpu_arch"] = device_id == "0x1586" ? "RDNA 3.5 (gfx1151)" : "AMDGPU";
 
     auto driver = read_sysfs("/sys/module/amdgpu/version");
     if (driver.empty()) {
@@ -264,10 +324,13 @@ Task<> Runtime::monitor() {
     Json previous = Json::object();
     double previous_time = 0;
     uint64_t previous_total = 0, previous_idle = 0;
-    const std::vector<std::string> gpu_args = {
+    std::vector<std::string> gpu_args = {
         env("MAVI_NVIDIA_SMI", "nvidia-smi"),
-        "--query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
+        "--query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw,compute_cap",
         "--format=csv,noheader,nounits"};
+    if (auto gpu_id = primary_gpu_selector(); !gpu_id.empty()) {
+        gpu_args.push_back("--id=" + gpu_id);
+    }
     const std::vector<std::string> status_args = {
         env("MAVI_SYSTEMCTL", "/usr/bin/systemctl"), "show", engine_unit_name(), "-p", "ActiveState",
         "-p", "SubState", "-p", "NRestarts", "-p", "ActiveEnterTimestampMonotonic"};
@@ -278,7 +341,8 @@ Task<> Runtime::monitor() {
         Json snapshot = {{"created", tick}, {"gpu_used", 0}, {"gpu_total", 0}, {"gpu_util", 0},
                          {"gpu_temp", 0}, {"gpu_power", 0}, {"cpu", 0}, {"ram_used", 0}, {"ram_total", 0},
                          {"disk_free", 0}, {"output_tps", 0}, {"input_tps", 0}, {"running", 0},
-                         {"waiting", 0}, {"kv_usage", 0}, {"gpu_name", "GPU 状态暂不可用"}};
+                         {"waiting", 0}, {"kv_usage", 0}, {"gpu_name", "GPU 状态暂不可用"},
+                         {"compute_cap", ""}, {"gpu_arch", ""}};
         system_snapshot(snapshot, previous_total, previous_idle);
         try {
             gpu_snapshot(snapshot, co_await command(gpu_args, 8));
@@ -443,14 +507,46 @@ Task<std::string> Runtime::logs() {
         auto inference = std::filesystem::path(env("MAVI_INFERENCE_ROOT", "/home/meteor/inference"));
         auto server = env("MAVI_LLAMA_SERVER", (inference / "llama.cpp/build/bin/llama-server").string());
         auto model_dir = std::filesystem::path(env("MAVI_MODEL_DIR", "/home/meteor/models/Qwen4-35B-A3B-GGUF"));
+        std::error_code ec;
+        bool liuxing_layout = !std::getenv("MAVI_MODEL_FILE") &&
+                              std::filesystem::is_regular_file(model_dir / "liuxing-UD-Q4_K_M.gguf", ec);
         auto model_file = env("MAVI_MODEL_FILE",
-                              (model_dir / "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf").string());
-        auto ple_file = env("MAVI_PLE_FILE",
-                            (model_dir / "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file").string());
-        auto mmproj_file = env("MAVI_MMPROJ_FILE", (model_dir / "mmproj-BF16.gguf").string());
+                              (liuxing_layout ? model_dir / "liuxing-UD-Q4_K_M.gguf"
+                                              : model_dir / "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
+                                  .string());
+        std::string ple_file;
+        if (const char* raw_ple = std::getenv("MAVI_PLE_FILE")) {
+            ple_file = raw_ple;
+        } else if (!liuxing_layout) {
+            ple_file = (model_dir / "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file").string();
+        }
+        std::string mmproj_file;
+        if (const char* raw_mmproj = std::getenv("MAVI_MMPROJ_FILE")) {
+            mmproj_file = raw_mmproj;
+        } else if (liuxing_layout) {
+            auto candidate = model_dir / "mmproj-liuxing-BF16.gguf";
+            if (std::filesystem::is_regular_file(candidate, ec)) mmproj_file = candidate.string();
+        } else {
+            mmproj_file = (model_dir / "mmproj-BF16.gguf").string();
+        }
+        std::string mtp_file;
+        if (const char* raw_mtp = std::getenv("MAVI_MTP_FILE")) {
+            mtp_file = raw_mtp;
+        } else if (liuxing_layout) {
+            auto candidate = model_dir / "mtp-liuxing-Q4_0.gguf";
+            if (std::filesystem::is_regular_file(candidate, ec)) mtp_file = candidate.string();
+        }
         auto total_ctx = std::max(context, context * concurrency);
         auto max_img_tokens = std::clamp(pixels / 1024, 64, 1024);
-        if (!std::getenv("GGML_VK_VISIBLE_DEVICES")) setenv("GGML_VK_VISIBLE_DEVICES", "0", 0);
+        auto accel = env("MAVI_LLAMA_ACCEL", "");
+        if (accel != "cuda" && !std::getenv("GGML_VK_VISIBLE_DEVICES")) setenv("GGML_VK_VISIBLE_DEVICES", "0", 0);
+        setenv("CUDA_DEVICE_ORDER", "PCI_BUS_ID", 0);
+        if (auto cuda_visible = env("MAVI_CUDA_VISIBLE_DEVICES", ""); !cuda_visible.empty())
+            setenv("CUDA_VISIBLE_DEVICES", cuda_visible.c_str(), 1);
+        auto cuda_libs = env("MAVI_CUDA_LIB_DIR", "");
+        if (cuda_libs.empty() && std::filesystem::is_directory(inference / "cuda-libs", ec))
+            cuda_libs = (inference / "cuda-libs").string();
+        if (!cuda_libs.empty()) prepend_env_path("LD_LIBRARY_PATH", cuda_libs);
         std::vector<std::string> args = {
             server,
             "--model", model_file,
@@ -460,8 +556,8 @@ Task<std::string> Runtime::logs() {
             "--api-key", store.internal_key(),
             "--parallel", std::to_string(concurrency),
             "--ctx-size", std::to_string(total_ctx),
-            "-ngl", "999",
-            "--flash-attn", "on",
+            "-ngl", env("MAVI_LLAMA_GPU_LAYERS", "999"),
+            "--flash-attn", env("MAVI_LLAMA_FLASH_ATTN", "on"),
             "--jinja",
             "--metrics",
             "--batch-size", env("MAVI_LLAMA_BATCH_SIZE", "4096"),
@@ -470,6 +566,21 @@ Task<std::string> Runtime::logs() {
         if (!device.empty()) {
             args.push_back("--device");
             args.push_back(device);
+        }
+        if (auto cache_k = env("MAVI_LLAMA_CACHE_TYPE_K", ""); !cache_k.empty()) {
+            args.push_back("--cache-type-k");
+            args.push_back(cache_k);
+        }
+        if (auto cache_v = env("MAVI_LLAMA_CACHE_TYPE_V", ""); !cache_v.empty()) {
+            args.push_back("--cache-type-v");
+            args.push_back(cache_v);
+        }
+        if (auto threads = env("MAVI_LLAMA_THREADS", ""); !threads.empty()) {
+            args.push_back("--threads");
+            args.push_back(threads);
+        }
+        if (env("MAVI_LLAMA_NO_MMAP", "0") == "1") {
+            args.push_back("--no-mmap");
         }
         if (!ple_file.empty()) {
             args.push_back("--ple");
@@ -488,6 +599,10 @@ Task<std::string> Runtime::logs() {
         if (env("MAVI_ENABLE_MTP", "1") != "0") {
             args.push_back("--spec-type");
             args.push_back("draft-mtp");
+            if (!mtp_file.empty()) {
+                args.push_back("--spec-draft-model");
+                args.push_back(mtp_file);
+            }
             args.push_back("--spec-draft-n-max");
             args.push_back(env("MAVI_MTP_DRAFT_MAX", "2"));
         }
@@ -499,31 +614,57 @@ Task<std::string> Runtime::logs() {
     }
     auto home = std::filesystem::path(env("MAVI_INFERENCE_ROOT", "/home/mavi/inference"));
     auto bin = home / "venv-vllm/bin";
-    auto cuda = home / "venv-vllm/lib/python3.12/site-packages/nvidia/cu13";
-    auto dir = home / "models" / model;
-    setenv("HOME", "/home/mavi", 1);
+    auto cuda = detect_cuda_home(home);
+    auto dir = std::filesystem::path(env("MAVI_MODEL_DIR", (home / "models" / model).string()));
+    auto model_file = env("MAVI_MODEL_FILE", (dir / "liuxing-UD-Q4_K_M.gguf").string());
+    auto mmproj_file = env("MAVI_MMPROJ_FILE", (dir / "mmproj-liuxing-BF16.gguf").string());
+    auto runtime_home = env("MAVI_RUNTIME_HOME", env("HOME", "/home/mavi"));
+    auto gpu_util = env("MAVI_GPU_MEMORY_UTILIZATION", "0.90");
+    auto max_batched_tokens = env("MAVI_VLLM_MAX_BATCHED_TOKENS", "1024");
+    int max_images = std::clamp(static_cast<int>(numeric(env("MAVI_MAX_IMAGES_PER_PROMPT", "1"))), 1, 8);
+    setenv("HOME", runtime_home.c_str(), 1);
     setenv("CUDA_HOME", cuda.c_str(), 1);
+    setenv("CUDA_DEVICE_ORDER", "PCI_BUS_ID", 0);
+    if (auto cuda_visible = env("MAVI_CUDA_VISIBLE_DEVICES", ""); !cuda_visible.empty())
+        setenv("CUDA_VISIBLE_DEVICES", cuda_visible.c_str(), 1);
+    if (auto attn_backend = env("MAVI_VLLM_ATTENTION_BACKEND", ""); !attn_backend.empty())
+        setenv("VLLM_ATTENTION_BACKEND", attn_backend.c_str(), 1);
     setenv("HF_HUB_OFFLINE", "1", 1);
     setenv("TRANSFORMERS_OFFLINE", "1", 1);
     setenv("OMP_NUM_THREADS", "1", 1);
     setenv("VLLM_USE_V2_MODEL_RUNNER", "0", 1);
     setenv("VLLM_API_KEY", store.internal_key().c_str(), 1);
     setenv("PYTORCH_ALLOC_CONF", "garbage_collection_threshold:0.8", 1);
+    std::error_code ec;
+    if (std::filesystem::is_directory(cuda / "lib64", ec)) prepend_env_path("LD_LIBRARY_PATH", (cuda / "lib64").string());
+    if (std::filesystem::is_directory(cuda / "lib", ec)) prepend_env_path("LD_LIBRARY_PATH", (cuda / "lib").string());
     setenv("PATH", (bin.string() + ":" + (cuda / "bin").string() + ":/usr/local/bin:/usr/bin:/bin").c_str(), 1);
     auto image_size = Json{{"size", {{"longest_edge", pixels}, {"shortest_edge", 65536}}}}.dump();
-    auto projection = Json{{"mm_proj", (dir / "mmproj-liuxing-BF16.gguf").string()}}.dump();
+    auto projection = Json{{"mm_proj", mmproj_file}}.dump();
+    auto mm_limits = Json{{"image", max_images}, {"video", 0}}.dump();
     std::vector<std::string> args = {
-        (bin / "vllm").string(), "serve", (dir / "liuxing-UD-Q4_K_M.gguf").string(),
+        (bin / "vllm").string(), "serve", model_file,
         "--tokenizer", (dir / "hf-config").string(), "--hf-config-path", (dir / "hf-config").string(),
         "--load-format", "gguf", "--quantization", "gguf", "--dtype", "bfloat16",
         "--reasoning-parser", "qwen3", "--enable-auto-tool-choice", "--tool-call-parser", "qwen3_coder",
         "--served-model-name", std::string(model), "--host", "127.0.0.1", "--port",
         std::to_string(port_env("MAVI_UPSTREAM_PORT", 8000)), "--max-model-len", std::to_string(context),
-        "--max-num-seqs", std::to_string(concurrency), "--max-num-batched-tokens", "1024",
-        "--gpu-memory-utilization", "0.90", "--enforce-eager", "--default-chat-template-kwargs",
-        R"({"enable_thinking":false})", "--no-enable-prefix-caching", "--limit-mm-per-prompt", R"({"image":1,"video":0})",
-        "--mm-processor-kwargs", image_size, "--model-loader-extra-config", projection,
-        "--speculative-config", R"({"method":"mtp","num_speculative_tokens":1})"};
+        "--max-num-seqs", std::to_string(concurrency), "--max-num-batched-tokens", max_batched_tokens,
+        "--gpu-memory-utilization", gpu_util, "--default-chat-template-kwargs",
+        R"({"enable_thinking":false})", "--no-enable-prefix-caching", "--limit-mm-per-prompt", mm_limits,
+        "--mm-processor-kwargs", image_size, "--model-loader-extra-config", projection};
+    if (env("MAVI_VLLM_ENFORCE_EAGER", "1") != "0") {
+        args.push_back("--enforce-eager");
+    }
+    if (auto kv_dtype = env("MAVI_VLLM_KV_CACHE_DTYPE", ""); !kv_dtype.empty()) {
+        args.push_back("--kv-cache-dtype");
+        args.push_back(kv_dtype);
+    }
+    if (env("MAVI_ENABLE_MTP", "1") != "0") {
+        int spec_tokens = std::clamp(static_cast<int>(numeric(env("MAVI_VLLM_SPECULATIVE_TOKENS", "1"))), 1, 4);
+        args.push_back("--speculative-config");
+        args.push_back(Json{{"method", "mtp"}, {"num_speculative_tokens", spec_tokens}}.dump());
+    }
     std::vector<char*> argv;
     for (auto& arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
