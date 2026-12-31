@@ -29,6 +29,93 @@ fi
 install -m 0755 -o root -g root "$app/build/mavi-backend" "$binary.new"
 mv -Tf "$binary.new" "$binary"
 
+chmod +x "$app/scripts/open-platform.sh"
+
+# Desktop autostart & shortcut (auto-open default browser to local management UI)
+install -d -o "$user" -g "$user" "$home_dir/.config/autostart"
+desktop_entry="[Desktop Entry]
+Type=Application
+Name=mavi_vllm管理平台
+Comment=Open the local inference management platform
+Exec=$app/scripts/open-platform.sh
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=8"
+
+printf '%s\n' "$desktop_entry" > "$home_dir/.config/autostart/mavi-vllm-platform.desktop"
+chown "$user:$user" "$home_dir/.config/autostart/mavi-vllm-platform.desktop"
+chmod 0644 "$home_dir/.config/autostart/mavi-vllm-platform.desktop"
+
+for desktop_dir in "$home_dir/桌面" "$home_dir/Desktop"; do
+  if [ -d "$desktop_dir" ]; then
+    shortcut="$desktop_dir/mavi-vllm-platform.desktop"
+    printf '%s\n' "$desktop_entry" > "$shortcut"
+    chown "$user:$user" "$shortcut"
+    chmod 0755 "$shortcut"
+  fi
+done
+
+# Firefox policy: open management UI directly without first-run welcome pages
+install -d -m 0755 /etc/firefox/policies
+cat > /etc/firefox/policies/policies.json <<'POLICY'
+{
+  "policies": {
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "http://127.0.0.1:20204/",
+    "OverridePostUpdatePage": "",
+    "Homepage": {
+      "URL": "http://127.0.0.1:20204/",
+      "Locked": false,
+      "StartPage": "homepage"
+    }
+  }
+}
+POLICY
+chmod 0644 /etc/firefox/policies/policies.json
+
+# Optional GDM3 autologin so headless reboot automatically enters GNOME and opens browser
+if [ "${MAVI_ENABLE_AUTOLOGIN:-1}" = "1" ] && [ -f /etc/gdm3/custom.conf ]; then
+  python3 - "$user" <<'PY'
+import pathlib, re, sys
+user = sys.argv[1]
+conf = pathlib.Path("/etc/gdm3/custom.conf")
+text = conf.read_text(encoding="utf-8")
+lines = text.splitlines()
+out = []
+in_daemon = False
+seen_enable = False
+seen_user = False
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        if in_daemon:
+            if not seen_enable:
+                out.append("AutomaticLoginEnable=true")
+                seen_enable = True
+            if not seen_user:
+                out.append(f"AutomaticLogin={user}")
+                seen_user = True
+        in_daemon = (stripped == "[daemon]")
+        out.append(line)
+        continue
+    if in_daemon and re.match(r"^#?\s*AutomaticLoginEnable\s*=", stripped):
+        out.append("AutomaticLoginEnable=true")
+        seen_enable = True
+        continue
+    if in_daemon and re.match(r"^#?\s*AutomaticLogin\s*=", stripped):
+        out.append(f"AutomaticLogin={user}")
+        seen_user = True
+        continue
+    out.append(line)
+if in_daemon:
+    if not seen_enable:
+        out.append("AutomaticLoginEnable=true")
+    if not seen_user:
+        out.append(f"AutomaticLogin={user}")
+conf.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
+fi
+
 cat > /etc/sudoers.d/mavi-vllm-platform <<SUDO
 $user ALL=(root) NOPASSWD: /usr/bin/systemctl start $engine --no-block, /usr/bin/systemctl stop $engine --no-block, /usr/bin/systemctl restart $engine --no-block, /usr/bin/systemctl enable $engine --no-block, /usr/bin/systemctl disable $engine --no-block, /usr/bin/systemctl reset-failed $engine --no-block
 SUDO

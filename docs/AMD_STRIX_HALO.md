@@ -14,8 +14,9 @@
 4. **Strix Halo 64G 容量档位与可配置服务单元**（`backend/store.hpp`、`backend/store.cpp`）
    - `MAVI_CAPACITY_TIER=strix-halo-64g` 启用 64 GiB 显存档位上限（1/2/4/8 并发对应 `32768 / 32768 / 16384 / 8192` token 上下文）。
    - `MAVI_ENGINE_UNIT` 支持自定义推理 systemd 单元名（本分支部署脚本使用 `mavi-llamacpp.service`）。
-5. **专用部署脚本**（`scripts/install-amd-strix-halo.sh`）
+5. **专用部署脚本与开机自动打开默认浏览器**（`scripts/install-amd-strix-halo.sh`）
    - 无需 NVIDIA/CUDA 或 `vllm-gguf-plugin`，自动将运行用户加入 `render`、`video` 组，安装三个 systemd 服务并在模型权重校驗完成后拉起推理服务。
+   - 自动配置 GDM3 桌面自动登录（`MAVI_ENABLE_AUTOLOGIN=1`，默认开启）、GNOME 开机自启（`~/.config/autostart/mavi-vllm-platform.desktop`）、桌面快捷方式及 `/etc/firefox/policies/policies.json`，开机后自动打开默认浏览器访问 `http://127.0.0.1:20204/`。
 
 ## 目录布局（默认 `meteor` 用户）
 
