@@ -108,6 +108,29 @@ export TORCH_CUDA_ARCH_LIST="$ARCH_LIST"
 export MAX_JOBS="$BUILD_JOBS"
 export PATH="$VENV_DIR/bin:$RESOLVED_CUDA_HOME/bin:$PATH"
 
+# Ensure cu13/cu12 symlinks exist for plugin compilation and FlashInfer JIT linking
+if [ -d "$RESOLVED_CUDA_HOME/lib" ]; then
+  if [ ! -e "$RESOLVED_CUDA_HOME/lib64" ]; then
+    ln -s lib "$RESOLVED_CUDA_HOME/lib64"
+  fi
+  if [ ! -e "$RESOLVED_CUDA_HOME/lib/libcudart.so" ]; then
+    for cand in libcudart.so.13 libcudart.so.12; do
+      if [ -e "$RESOLVED_CUDA_HOME/lib/$cand" ]; then
+        ln -s "$cand" "$RESOLVED_CUDA_HOME/lib/libcudart.so"
+        break
+      fi
+    done
+  fi
+  if [ -f /usr/lib/x86_64-linux-gnu/libcuda.so.1 ] && [ ! -e "$RESOLVED_CUDA_HOME/lib/stubs/libcuda.so" ]; then
+    mkdir -p "$RESOLVED_CUDA_HOME/lib/stubs"
+    ln -sf /usr/lib/x86_64-linux-gnu/libcuda.so.1 "$RESOLVED_CUDA_HOME/lib/stubs/libcuda.so"
+  fi
+fi
+
+# Apply vLLM 0.33.0 / transformers 5.x + MTP compatibility patches before installing
+MAVI_INFERENCE_ROOT="$INFERENCE_ROOT" MAVI_VLLM_GGUF_PLUGIN_DIR="$PLUGIN_DIR" \
+  "$VENV_DIR/bin/python" "$SCRIPT_DIR/patch-vllm-gguf-compat.py"
+
 if command -v uv >/dev/null 2>&1; then
   uv pip install --python "$VENV_DIR/bin/python" --no-build-isolation --no-deps -e "$PLUGIN_DIR"
 else

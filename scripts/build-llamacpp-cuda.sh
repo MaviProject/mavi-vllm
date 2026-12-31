@@ -7,14 +7,16 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DRY_RUN=0
 BUNDLE_CUDA_LIBS=0
+DOCKER_IMAGE="${MAVI_CUDA_DOCKER_IMAGE:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --bundle-cuda-libs) BUNDLE_CUDA_LIBS=1 ;;
+    --docker-image) DOCKER_IMAGE="$2"; BUNDLE_CUDA_LIBS=1; shift ;;
     -h|--help)
       cat <<'EOF'
-Usage: build-llamacpp-cuda.sh [--dry-run] [--bundle-cuda-libs]
+Usage: build-llamacpp-cuda.sh [--dry-run] [--bundle-cuda-libs] [--docker-image <cuda-devel-image>]
 
 Environment variables:
   MAVI_INFERENCE_ROOT     Inference root (default: /opt/mavi-llm/inference)
@@ -24,6 +26,8 @@ Environment variables:
   MAVI_PORTABLE_ARCHS     1 (default) builds dual SM 8.9 + SM 12.0 fatbin; 0 targets local GPU only
   MAVI_BUILD_JOBS         Parallel build jobs (default: nproc)
   MAVI_CUDA_LIB_DIR       Destination when --bundle-cuda-libs is set (default: $MAVI_INFERENCE_ROOT/cuda-libs)
+  MAVI_CUDA_DOCKER_IMAGE  Optional Docker CUDA devel image (e.g. nvidia/cuda:12.8.1-devel-ubuntu24.04)
+                          when host lacks nvcc; automatically enables --bundle-cuda-libs
   MAVI_NVCC               Explicit nvcc path override
 EOF
       exit 0
@@ -104,6 +108,7 @@ fi
 echo "=== llama.cpp CUDA Build Plan ==="
 echo "Source:            $LLAMA_SRC"
 echo "Build dir:         $LLAMA_BUILD"
+echo "Docker CUDA image: ${DOCKER_IMAGE:-<host toolchain>}"
 echo "nvcc:              ${NVCC_BIN:-auto} (CUDA ${CUDA_VERSION:-unknown})"
 echo "CUDA Archs:        $CUDA_ARCHS"
 echo "Parallel jobs:     $BUILD_JOBS"
@@ -118,6 +123,40 @@ fi
 if [ ! -f "$LLAMA_SRC/CMakeLists.txt" ]; then
   echo "ERROR: llama.cpp source not found at $LLAMA_SRC" >&2
   exit 1
+fi
+
+if [ -n "$DOCKER_IMAGE" ]; then
+  mkdir -p "$LLAMA_BUILD" "$CUDA_LIB_DIR"
+  docker run --rm \
+    -u "$(id -u):$(id -g)" \
+    -v "$LLAMA_SRC:/src" \
+    -v "$LLAMA_BUILD:/build" \
+    -v "$CUDA_LIB_DIR:/cuda-libs" \
+    "$DOCKER_IMAGE" \
+    bash -lc "set -euo pipefail
+      cmake -S /src -B /build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DGGML_CUDA=ON \
+        -DGGML_CUDA_NCCL=OFF \
+        -DGGML_CUDA_FA_ALL_QUANTS=ON \
+        -DCMAKE_CUDA_ARCHITECTURES='${CUDA_ARCHS}' \
+        -DLLAMA_BUILD_TESTS=OFF \
+        -DLLAMA_BUILD_EXAMPLES=OFF \
+        -DLLAMA_BUILD_SERVER=ON \
+        -DLLAMA_BUILD_UI=OFF \
+        -DLLAMA_USE_PREBUILT_UI=OFF
+      cmake --build /build --target llama-server --parallel '${BUILD_JOBS}'
+      for libdir in /usr/local/cuda/lib64 /usr/local/cuda/targets/x86_64-linux/lib /usr/local/cuda/lib; do
+        if [ -d \"\$libdir\" ]; then
+          for pattern in 'libcudart.so.*' 'libcublas.so.*' 'libcublasLt.so.*'; do
+            for f in \"\$libdir\"/\$pattern; do
+              [ -e \"\$f\" ] && cp -a \"\$f\" /cuda-libs/
+            done
+          done
+        fi
+      done"
+  echo "Built llama-server inside $DOCKER_IMAGE and bundled CUDA libs into $CUDA_LIB_DIR"
+  exit 0
 fi
 
 cmake "${CMAKE_ARGS[@]}"

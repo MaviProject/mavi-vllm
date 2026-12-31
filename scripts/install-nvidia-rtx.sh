@@ -7,13 +7,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DRY_RUN=0
+PRESET="${MAVI_DEPLOY_PRESET:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --preset) PRESET="$2"; shift ;;
     -h|--help)
       cat <<'EOF'
-Usage: install-nvidia-rtx.sh [--dry-run]
+Usage: install-nvidia-rtx.sh [--preset standalone|codeploy] [--dry-run]
+
+Presets:
+  standalone   Dedicated GPU appliance: vLLM backend, ports 20204/80/8000, desktop autostart on
+  codeploy     Co-deployment alongside existing services (e.g. mavi-vision on 80/8000):
+               llama.cpp CUDA backend, ports 20204/18080/18000, unit mavi-vllm-engine.service,
+               desktop autostart off (does not alter GDM/Firefox)
 
 Environment variables:
   MAVI_USER                    System user running services (default: mavi)
@@ -50,6 +58,23 @@ done
 if [ "$DRY_RUN" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
   echo "Please run as root (e.g. sudo bash scripts/install-nvidia-rtx.sh)" >&2
   exit 1
+fi
+
+if [ "$PRESET" = "codeploy" ]; then
+  : "${MAVI_ENGINE_BACKEND:=llamacpp}"
+  : "${MAVI_ENGINE_UNIT:=mavi-vllm-engine.service}"
+  : "${MAVI_GATEWAY_PORT:=18080}"
+  : "${MAVI_UPSTREAM_PORT:=18000}"
+  : "${MAVI_CONFIGURE_DESKTOP:=0}"
+elif [ "$PRESET" = "standalone" ]; then
+  : "${MAVI_ENGINE_BACKEND:=vllm}"
+  : "${MAVI_ENGINE_UNIT:=qwen3.8-vllm.service}"
+  : "${MAVI_GATEWAY_PORT:=80}"
+  : "${MAVI_UPSTREAM_PORT:=8000}"
+  : "${MAVI_CONFIGURE_DESKTOP:=1}"
+elif [ -n "$PRESET" ]; then
+  echo "ERROR: Unknown --preset '$PRESET' (expected 'standalone' or 'codeploy')" >&2
+  exit 2
 fi
 
 user="${MAVI_USER:-mavi}"
@@ -248,6 +273,19 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "--- ${engine} ---"
   printf '%s\n' "$engine_unit_body"
   exit 0
+fi
+
+# Preflight: ensure target ports are not owned by an unrelated service (e.g. mavi-vision on 80/8000)
+if command -v ss >/dev/null 2>&1; then
+  for check_port in "$admin_port" "$gateway_port" "$upstream_port"; do
+    listener="$(ss -lntp "sport = :$check_port" 2>/dev/null | tail -n +2 || true)"
+    if [ -n "$listener" ] && ! echo "$listener" | grep -Eq 'mavi-vllm-backe|mavi-backend|llama-server|vllm'; then
+      echo "ERROR: Port $check_port is already occupied by another process:" >&2
+      echo "$listener" >&2
+      echo "Hint: Use '--preset codeploy' (ports 20204/18080/18000) or override MAVI_ADMIN_PORT/MAVI_GATEWAY_PORT/MAVI_UPSTREAM_PORT." >&2
+      exit 1
+    fi
+  done
 fi
 
 /usr/sbin/runuser -u "$user" -- cmake -S "$app" -B "$app/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF

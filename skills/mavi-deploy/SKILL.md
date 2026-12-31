@@ -24,11 +24,14 @@ description: 在 Ubuntu 上安装、全新装机、迁移、升级、品牌化�
    - 创建 `/home/mavi/inference/venv-vllm`，国内网络优先用阿里云 PyPI 镜像（`-i https://mirrors.aliyun.com/pypi/simple`）通过 `uv pip install` 安装 `vllm==0.33.0`、`gguf>=0.17.0`、`huggingface_hub>=1.26.0`、`setuptools>=77.0.3,<81.0.0`、`wheel`、`ninja`（避免默认 PyPI 或长连接限速导致大型 CUDA wheel 下载过慢）。
    - `vllm==0.33.0` 配套 `torch` 基于 CUDA 13.0，需将 `nvidia-cuda-nvcc`、`nvidia-cuda-crt`、`nvidia-cuda-cccl`、`nvidia-nvvm` 固定到 `13.0.*`，避免 13.5 编译器与 13.0 头文件或 `ptxas` PTX 版本冲突。
    - 补齐 `nvidia/cu13` 软链接以支持插件编译与 FlashInfer 运行时 JIT 链接：`cu13/lib/libcudart.so -> libcudart.so.13`、`cu13/lib64 -> lib`、`cu13/lib/stubs/libcuda.so -> /usr/lib/x86_64-linux-gnu/libcuda.so.1`。
-4. **编译 `vllm-gguf-plugin`（或 `llama.cpp` CUDA）及 `vLLM 0.33.0` 兼容修补**：
+4. **编译 `vllm-gguf-plugin`（或 `llama.cpp` CUDA）及快速部署工具链**：
+   - 新机交付优先使用一键编排入口 `bash scripts/quick-deploy-rtx.sh`（支持 `--preset standalone` 专用机与 `--preset codeploy` 共部署，均支持 `--dry-run` 预演），参考 [docs/NVIDIA_RTX_40_50.md](../../docs/NVIDIA_RTX_40_50.md)。
+   - 模型搬移、重命名与 `hf-mirror.com` 补齐 `hf-config/` 并做 GGUF/JSON 校验可直接使用 `bash scripts/prepare-model-assets.sh`。
    - 先执行 `bash scripts/detect-nvidia-gpu.sh` 核对目标显卡计算能力（RTX 40 为 `SM 8.9`，RTX 50 为 `SM 12.0` 且要求驱动 ≥ 570、CUDA ≥ 12.8）及推荐 `MAVI_CAPACITY_TIER`。
-   - **vLLM 后端**：克隆 `https://github.com/vllm-project/vllm-gguf-plugin.git` 至 `<MAVI_INFERENCE_ROOT>/src/vllm-gguf-plugin-e454affe0ca23c9dc8754ec3033270cb30622ed5` 并检出 `e454affe0ca23c9dc8754ec3033270cb30622ed5`。使用 `bash scripts/build-vllm-gguf-plugin.sh` 自动设定 `CUDA_HOME` 与 `TORCH_CUDA_ARCH_LIST="8.9;12.0+PTX"`（CUDA ≥ 12.8 时同时兼容 RTX 40 与 RTX 50；设为 `MAVI_PORTABLE_ARCHS=0` 可仅编译本机架构）并应用 `patch-loader-memory.py`。
-   - **llama.cpp CUDA 后端**：使用 `bash scripts/build-llamacpp-cuda.sh --bundle-cuda-libs` 编译双架构 Fatbin（`-DCMAKE_CUDA_ARCHITECTURES="89;120"`），适合离线/低带宽环境或与 `mavi-vision` 共享显存部署。
-   - 应用两处与 `vLLM 0.33.0` / `transformers 5.x` 的兼容补丁：
+   - **vLLM 后端**：克隆 `https://github.com/vllm-project/vllm-gguf-plugin.git` 至 `<MAVI_INFERENCE_ROOT>/src/vllm-gguf-plugin-e454affe0ca23c9dc8754ec3033270cb30622ed5` 并检出 `e454affe0ca23c9dc8754ec3033270cb30622ed5`。使用 `bash scripts/build-vllm-gguf-plugin.sh` 自动补齐 `cu13`/`cu12` 软链接、套用 [scripts/patch-vllm-gguf-compat.py](../../scripts/patch-vllm-gguf-compat.py)（含 `qwen3_5.py` `ImportError` 回退与 `plugin.py` GGUF MTP 修补）、以 `TORCH_CUDA_ARCH_LIST="8.9;12.0+PTX"` 编译并应用 `patch-loader-memory.py`。
+   - **llama.cpp CUDA 后端**：使用 `bash scripts/build-llamacpp-cuda.sh --bundle-cuda-libs` 编译双架构 Fatbin（`-DCMAKE_CUDA_ARCHITECTURES="89;120"`）；宿主机无 `nvcc` 时追加 `--docker-image <cuda-12.8-devel-image>` 在容器内编译并自动提取 `cuda-libs/`。
+   - 部署后统一用 `MAVI_API_KEY=... bash scripts/verify-deployment.sh` 完成健康、401 鉴权、文本、SSE TTFT 与视觉 JSON 端到端验收。
+   - 兼容修补详情（已自动化至 `scripts/patch-vllm-gguf-compat.py`）：
      - `vllm_gguf_plugin/weights_adapter/qwen3_5.py`：`Qwen3_5Config`/`Qwen3_5MoeConfig` 增加 `try/except ImportError` 回退至 `transformers.models.qwen3_5*.configuration_qwen3_5*`。
      - `vllm_gguf_plugin/plugin.py`：`create_speculative_config` 在 `configured_model is None` 且主模型为 GGUF 时，先暂存并将 `target_model_config.model_weights` 置为 `None`，调用原方法让 MTP 从 `hf-config/` 解析配置，最后在 `finally` 恢复 `target_model_config.model_weights` 并回填 `config.draft_model_config.model_weights`。
 
