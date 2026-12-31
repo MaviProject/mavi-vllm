@@ -3,9 +3,9 @@ const fs=require('fs'),path=require('path'),assert=require('node:assert/strict')
 const root=path.join(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'static/index.html'),'utf8');
 const code=fs.readFileSync(path.join(root,'static/app.js'),'utf8');
-const pageUrl=process.env.MAVI_TEST_PAGE_URL||'http://192.168.31.132:20204/';
+const pageUrl=process.env.MAVI_TEST_PAGE_URL||'http://192.0.2.10:20204/';
 const expectedApi=new URL('/v1',pageUrl);expectedApi.protocol='http:';expectedApi.port='80';
-assert(!html.includes('192.168.31.132'),'HTML must not contain the old address');
+assert(!html.includes('192.0.2.10')&&!/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(html),'HTML must not hardcode an IP address');
 const dom=new JSDOM(html,{url:pageUrl,runScripts:'outside-only'});
 const w=dom.window;w.setInterval=()=>0;w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false};
 let logged=false;const calls=[];

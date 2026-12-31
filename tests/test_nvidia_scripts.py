@@ -164,7 +164,7 @@ class NvidiaRtxScriptsTests(unittest.TestCase):
             ["bash", str(SCRIPTS / "install-nvidia-rtx.sh"), "--dry-run"],
             env={
                 **env,
-                "MAVI_USER": "zt",
+                "MAVI_USER": "mavi",
                 "MAVI_APP_DIR": "/opt/mavi-llm/platform",
                 "MAVI_INFERENCE_ROOT": "/opt/mavi-llm/inference",
                 "MAVI_MODEL_DIR": "/opt/mavi-llm/models/liuxing",
@@ -328,7 +328,7 @@ class NvidiaRtxScriptsTests(unittest.TestCase):
                 "nvidia/cuda:12.8.1-devel-ubuntu24.04",
                 "--dry-run",
             ],
-            env={**env40, "MAVI_USER": "zt"},
+            env={**env40, "MAVI_USER": "mavi"},
             check=True,
             capture_output=True,
             text=True,

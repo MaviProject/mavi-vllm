@@ -1,6 +1,6 @@
 # NVIDIA RTX 40 Series (Ada Lovelace / SM 8.9) & RTX 50 Series (Blackwell / SM 12.0) Quick Deployment Guide
 
-`mavi-vllm` natively supports both **NVIDIA RTX 40 Series (`SM 8.9`)** and **NVIDIA RTX 50 Series (`SM 12.0`)** GPUs across **`vLLM`** and **`llama.cpp` (CUDA)** inference backends, providing a one-command rapid deployment toolchain distilled from field deployments and debugging.
+`mavi-vllm` natively supports both **NVIDIA RTX 40 Series (`SM 8.9`)** and **NVIDIA RTX 50 Series (`SM 12.0`)** GPUs across **`vLLM`** and **`llama.cpp` (CUDA)** inference backends, providing a one-command rapid deployment toolchain.
 
 ## 1. Architecture & Compatibility Matrix
 
@@ -13,10 +13,10 @@
 | RTX 50 Series | Blackwell | `12.0` (`sm_120`) | RTX 5070 Ti 16G / RTX 5080 16G | `>= 570` | **`>= 12.8`** / `13.0` | `nvidia-16g` |
 | RTX 50 Series | Blackwell | `12.0` (`sm_120`) | RTX 5090 32G / RTX 5090 D 32G | `>= 570` | **`>= 12.8`** / `13.0` | `nvidia-32g` |
 
-> **Key Compatibility Notes (from Field Experience)**:
+> **Key Compatibility Notes**:
 > - RTX 50 Series (`SM 12.0`) **requires NVIDIA Driver >= 570 and CUDA Toolkit >= 12.8** (CUDA 12.8 or 13.0 recommended). Running `sm_120`-only binaries on an RTX 40 (`sm_89`) GPU, or compiling for `sm_120` with CUDA <= 12.6, fails with `no kernel image is available for execution on the device`.
 > - Building dual-architecture fatbins (`CMAKE_CUDA_ARCHITECTURES="89;120"`, `TORCH_CUDA_ARCH_LIST="8.9;12.0+PTX"`) produces a single binary that runs natively with zero JIT overhead on every RTX 40 and RTX 50 GPU.
-> - Always place model weights on an **NVMe SSD** (e.g., `/opt/mavi-llm/models/liuxing` or `/home/mavi/inference/models/liuxing`) rather than HDD mounts (e.g., `/media/*/DataDisk`) to achieve ~8 s cold starts with `llama.cpp`.
+> - Always place model weights on an **NVMe SSD** (e.g., `/opt/mavi-llm/models/liuxing` or `/home/mavi/inference/models/liuxing`) rather than slower HDD mounts to keep cold-start times minimal.
 
 ## 2. VRAM Capacity Tiers (1 / 2 / 4 / 8 Concurrency Limits)
 
@@ -32,7 +32,7 @@
 
 Pass `--dry-run` first on any host to inspect the detected GPU plan and generated systemd units without modifying the system.
 
-### Scenario A: Co-Deployment Alongside `mavi-vision` (Low-Bandwidth / Field Hosts — `codeploy` + `llama.cpp` CUDA)
+### Scenario A: Co-Deployment Mode (Shared Host / Low-Bandwidth — `codeploy` + `llama.cpp` CUDA)
 
 Highlights:
 - Uses conflict-free ports (`admin=20204`, `gateway=18080`, `engine=18000`) and leaves existing port `80/8000` services, GDM, and Firefox policies untouched.
@@ -41,23 +41,23 @@ Highlights:
 
 ```bash
 # 1) Dry-run: verify GPU architecture, driver/CUDA versions, and generated systemd units
-MAVI_USER=zt bash scripts/quick-deploy-rtx.sh \
+MAVI_USER=mavi bash scripts/quick-deploy-rtx.sh \
   --preset codeploy \
-  --model-src "$HOME/Desktop/qwen3-8-27b" \
+  --model-src /path/to/qwen3-8-27b \
   --move-models \
   --docker-cuda-image nvidia/cuda:12.8.1-devel-ubuntu24.04 \
   --dry-run
 
 # 2) Execute full deployment (model normalization + hf-config + dual-arch build + service install)
-sudo MAVI_USER=zt bash scripts/quick-deploy-rtx.sh \
+sudo MAVI_USER=mavi bash scripts/quick-deploy-rtx.sh \
   --preset codeploy \
   --install-apt \
-  --model-src "/home/zt/Desktop/qwen3-8-27b" \
+  --model-src /path/to/qwen3-8-27b \
   --move-models \
   --docker-cuda-image nvidia/cuda:12.8.1-devel-ubuntu24.04
 ```
 
-> If the host already has a local CUDA 12.8+ container image (such as a local `mavi-vision-dev:x86-fast` build image), pass it to `--docker-cuda-image` for completely offline compilation. If the host already has `nvcc >= 12.8` installed natively, omit `--docker-cuda-image`.
+> If the host already has a local CUDA 12.8+ container image, pass it to `--docker-cuda-image` for completely offline compilation. If the host already has `nvcc >= 12.8` installed natively, omit `--docker-cuda-image`.
 
 ### Scenario B: Dedicated RTX 40 / RTX 50 Appliance (`standalone` + `vLLM`)
 
@@ -69,7 +69,7 @@ Highlights:
 # 1) Dry-run preview
 bash scripts/quick-deploy-rtx.sh \
   --preset standalone \
-  --model-src /Volumes/ZHITAI/qwen3-8-27b \
+  --model-src /path/to/qwen3-8-27b \
   --dry-run
 
 # 2) Execute deployment (assumes venv-vllm and vllm-gguf-plugin source directory are present)
@@ -108,14 +108,5 @@ Useful tuning variables:
 - `MAVI_VLLM_KV_CACHE_DTYPE=fp8`: Enables native FP8 KV cache on RTX 40 (SM 8.9) and RTX 50 (SM 12.0).
 - `MAVI_VLLM_ATTENTION_BACKEND=FLASHINFER`: Explicitly selects the attention backend on Blackwell (SM 12.0) or specific vLLM builds.
 - `MAVI_VLLM_ENFORCE_EAGER=0`: Enables CUDA Graphs on high-VRAM (32G/48G) cards.
-- `MAVI_MAX_IMAGES_PER_PROMPT=3`: Allows multi-image prompts (e.g., `mavi-vision` 3-image secondary filtering).
+- `MAVI_MAX_IMAGES_PER_PROMPT=3`: Allows multi-image prompts per request (up to 8).
 - `MAVI_CUDA_VISIBLE_DEVICES=0` / `MAVI_NVIDIA_GPU_INDEX=0`: Pins both inference and telemetry to a specific GPU on multi-GPU systems.
-
-## 6. Wiring `mavi-vision` Secondary Filtering (Co-Deployment)
-
-When co-deployed alongside `mavi-vision` (`codeploy` preset):
-1. Create a dedicated API key in the `mavi-vllm` console (e.g., `mavi-vision-secondary-filter`).
-2. Back up `mavi-vision`'s existing `aiReview*` settings, then hot-reload via `POST http://127.0.0.1:8000/api/settings` (no container restart required):
-   - `aiReviewEnabled=true`, `aiReviewProvider=openai`
-   - `aiReviewApiUrl=http://127.0.0.1:18080/v1`, `aiReviewModel=liuxing`, `aiReviewApiKey=<dedicated key>`
-3. Call `POST http://127.0.0.1:8000/api/ai-review/test` and confirm `ok: true`.

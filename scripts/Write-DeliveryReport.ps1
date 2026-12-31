@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Directory)
+﻿param([Parameter(Mandatory)][string]$Directory)
 $ErrorActionPreference = 'Stop'
 function Read-QA([string]$Name) { Get-Content -LiteralPath (Join-Path $Directory $Name) -Raw | ConvertFrom-Json }
 $qaSummary = Read-QA 'stability-summary.json'
@@ -32,7 +32,7 @@ mavi_vllm管理平台 — 交付测试报告
 本机指定配置已完成以下服务端、推理和自动化验收。实际浏览器操作仍被客户端站点权限策略拒绝，不能将网页人工验收记为通过。结论适用于可信局域网和已测负载范围，不等于任意负载、无限运行或完整生产安全审计。
 
 部署
-历史验收 IP：192.168.31.132；实际访问管理页：http://<Ubuntu实际IP>:20204/；API：http://<Ubuntu实际IP>/v1。
+实际访问管理页：http://<Ubuntu实际IP>:20204/；API：http://<Ubuntu实际IP>/v1。
 默认：2 并发、每路 12,288 token，单图最多约 100 万像素，视觉与 MTP 开启，思考默认强制关闭。
 运行库：$qaVersionLines。
 测试插件 commit：e454affe0ca23c9dc8754ec3033270cb30622ed5，并应用交付包内的兼容与内存补丁。

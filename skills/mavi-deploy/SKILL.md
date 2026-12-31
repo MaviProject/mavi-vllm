@@ -7,16 +7,16 @@ description: Install, bootstrap, migrate, upgrade, brand, verify, or roll back m
 
 ## Pre-Deployment Checklist
 
-- For **NVIDIA RTX 40 (`SM 8.9`) & RTX 50 (`SM 12.0`)** hosts (supporting `nvidia-16g/24g/32g/48g` tiers, both `vllm` and `llamacpp` CUDA backends, and conflict-free co-deployment alongside services like `mavi-vision`), use [scripts/quick-deploy-rtx.sh](../../scripts/quick-deploy-rtx.sh) / [scripts/install-nvidia-rtx.sh](../../scripts/install-nvidia-rtx.sh) and follow [docs/NVIDIA_RTX_40_50.md](../../docs/NVIDIA_RTX_40_50.md).
+- For **NVIDIA RTX 40 (`SM 8.9`) & RTX 50 (`SM 12.0`)** hosts (supporting `nvidia-16g/24g/32g/48g` tiers, both `vllm` and `llamacpp` CUDA backends, and conflict-free co-deployment alongside existing services), use [scripts/quick-deploy-rtx.sh](../../scripts/quick-deploy-rtx.sh) / [scripts/install-nvidia-rtx.sh](../../scripts/install-nvidia-rtx.sh) and follow [docs/NVIDIA_RTX_40_50.md](../../docs/NVIDIA_RTX_40_50.md).
 - For **AMD Strix Halo (`gfx1151`)** workstations, use [scripts/install-amd-strix-halo.sh](../../scripts/install-amd-strix-halo.sh) and follow [docs/AMD_STRIX_HALO.md](../../docs/AMD_STRIX_HALO.md).
 - Legacy [scripts/install-system.sh](../../scripts/install-system.sh) assumes user `mavi`, app root `/home/mavi/mavi-vllm-platform`, venv `/home/mavi/inference/venv-vllm/bin`, and unit `qwen3.8-vllm.service`. C++ build dependencies are listed in [README.md](../../README.md).
 - [backend/runtime.cpp](../../backend/runtime.cpp) automatically resolves `CUDA_HOME` (`MAVI_CUDA_HOME` → `venv-vllm/lib/python*/site-packages/nvidia/{cu13,cu12}` → `/usr/local/cuda`) and model directories (`MAVI_MODEL_DIR`, defaulting to `<MAVI_INFERENCE_ROOT>/models/liuxing`). Place model weights on NVMe SSD rather than HDD mounts.
 - When upgrading an existing host, record current unit enable/active state and desired/applied config; back up app files, systemd units/drop-ins, sudoers, and plugin sources. Under SQLite WAL, back up `data/platform.sqlite3` via the SQLite backup API together with `data/secret.key`, preserving `data/` ownership and permissions.
-- Check target ports (`20204/80/8000` for standalone, or `20204/18080/18000` via `--preset codeploy` when co-deployed with `mavi-vision`), trusted LAN exposure, sudoers, and service commands before modifying system state.
+- Check target ports (`20204/80/8000` for standalone, or `20204/18080/18000` via `--preset codeploy` when co-deployed alongside existing services on ports 80/8000), trusted LAN exposure, sudoers, and service commands before modifying system state.
 
 ## Fresh-Host Setup (RTX 40 / RTX 50)
 
-- **Large artifact & cache storage rule**: Do not store model weights or multi-GB caches on the local control workstation; keep GGUF weights, offline `hf-config/`, `uv`/PyPI wheel caches, and large delivery archives on external storage (e.g., `/Volumes/ZHITAI/`) and transfer directly to target hosts.
+- **Large artifact & cache storage rule**: Do not store model weights or multi-GB caches inside the Git workspace; keep GGUF weights, offline `hf-config/`, and wheel caches on dedicated local or external storage and transfer directly to target hosts.
 
 1. **System & build dependencies**:
    - Install `build-essential cmake libboost-dev libssl-dev libsqlite3-dev nlohmann-json3-dev python3-venv python3-dev git curl rsync ninja-build` (or pass `--install-apt` to `quick-deploy-rtx.sh`).
@@ -26,7 +26,7 @@ description: Install, bootstrap, migrate, upgrade, brand, verify, or roll back m
    - Run `bash scripts/prepare-model-assets.sh --src <source-dir> --dest <model-dir> [--copy|--move]` to normalize `Qwen3.8-27B-UD-Q4_K_M.gguf` → `liuxing-UD-Q4_K_M.gguf`, `mmproj-BF16.gguf` → `mmproj-liuxing-BF16.gguf`, `mtp-Qwen3.8-27B-Q4_0.gguf` → `mtp-liuxing-Q4_0.gguf`, download all 9 `hf-config/` files (with automatic `https://hf-mirror.com` fallback), and validate GGUF magic bytes and JSON integrity.
 4. **Build inference backend (choose `llama.cpp` CUDA or `vLLM`)**:
    - **One-command path**: `sudo bash scripts/quick-deploy-rtx.sh --preset <standalone|codeploy> [--dry-run]`.
-   - **`llama.cpp` CUDA (recommended for low-bandwidth/offline sites or co-deployment with `mavi-vision`)**:
+   - **`llama.cpp` CUDA (recommended for low-bandwidth/offline hosts or shared-GPU co-deployment)**:
      - Run `bash scripts/build-llamacpp-cuda.sh --bundle-cuda-libs` to compile a portable dual-arch (`-DCMAKE_CUDA_ARCHITECTURES="89;120"`) `llama-server`. If the host has no local `nvcc`, pass `--docker-image <cuda-12.8+-devel-image>` to build inside a container and extract `libcudart`/`libcublas` into `<MAVI_INFERENCE_ROOT>/cuda-libs/`.
    - **`vLLM` (dedicated inference appliance)**:
      - Create `<MAVI_INFERENCE_ROOT>/venv-vllm` and install `vllm==0.33.0`, `gguf>=0.17.0`, `huggingface_hub>=1.26.0`, `setuptools>=77.0.3,<81.0.0`, `wheel`, `ninja` (using `-i https://mirrors.aliyun.com/pypi/simple` where needed) with `nvidia-cuda-nvcc/crt/cccl/nvvm` pinned to `13.0.*` to match `torch` CUDA 13.0 headers and `ptxas`.

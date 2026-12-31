@@ -19,7 +19,7 @@ Usage: install-nvidia-rtx.sh [--preset standalone|codeploy] [--dry-run]
 
 Presets:
   standalone   Dedicated GPU appliance: vLLM backend, ports 20204/80/8000, desktop autostart on
-  codeploy     Co-deployment alongside existing services (e.g. mavi-vision on 80/8000):
+  codeploy     Co-deployment alongside existing services on ports 80/8000:
                llama.cpp CUDA backend, ports 20204/18080/18000, unit mavi-vllm-engine.service,
                desktop autostart off (does not alter GDM/Firefox)
 
@@ -275,7 +275,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-# Preflight: ensure target ports are not owned by an unrelated service (e.g. mavi-vision on 80/8000)
+# Preflight: ensure target ports are not owned by an unrelated service
 if command -v ss >/dev/null 2>&1; then
   for check_port in "$admin_port" "$gateway_port" "$upstream_port"; do
     listener="$(ss -lntp "sport = :$check_port" 2>/dev/null | tail -n +2 || true)"

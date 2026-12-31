@@ -31,11 +31,11 @@ while [ $# -gt 0 ]; do
 Usage: prepare-model-assets.sh --src <source-dir> [--dest <model-dir>] [--copy|--move] [--skip-hf-config] [--dry-run]
 
 Examples:
-  # Copy from external ZHITAI disk to NVMe model directory and fetch hf-config/
-  bash scripts/prepare-model-assets.sh --src /Volumes/ZHITAI/qwen3-8-27b --dest /opt/mavi-llm/models/liuxing
+  # Copy from external storage to NVMe model directory and fetch hf-config/
+  bash scripts/prepare-model-assets.sh --src /mnt/external/qwen3-8-27b --dest /opt/mavi-llm/models/liuxing
 
-  # Move from desktop folder on target Ubuntu host (frees desktop space immediately)
-  bash scripts/prepare-model-assets.sh --src "$HOME/桌面/qwen3-8-27b" --dest /opt/mavi-llm/models/liuxing --move
+  # Move from a staging folder on target Ubuntu host
+  bash scripts/prepare-model-assets.sh --src /path/to/qwen3-8-27b --dest /opt/mavi-llm/models/liuxing --move
 EOF
       exit 0
       ;;

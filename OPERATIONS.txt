@@ -29,10 +29,10 @@ Capabilities
 - Explicit output token caps are bounded by min(4096, applied context). Client disconnects close upstream connections and release admission slots.
 - Inference unit auto-restart interval is 15 s (max 3 bursts per 10 min); starting manually from the console resets failure counters.
 
-Reference Deployment Baseline (24 GB RTX 4090)
+Default Baseline (24 GB Tier)
 - Default: 2 concurrency, 12,288 context length.
 - Default 24 GB tier limits: 1->24K, 2->12K, 4->6K, 8->1K (K=1024). See docs/NVIDIA_RTX_40_50.md for 16G/32G/48G RTX 40 & RTX 50 tiers and docs/AMD_STRIX_HALO.md for 64G Strix Halo.
-- 8-way concurrency was stress-tested at 2K per slot, but measured KV lacked safe headroom for 8 simultaneous full 2K requests; 1K per slot is used as the 24 GB delivery bound.
+- At 24 GB VRAM, 8-way concurrency uses 1K per slot to preserve safe KV cache headroom.
 - Vision and MTP enabled. Default 1 image per prompt (configurable via MAVI_MAX_IMAGES_PER_PROMPT), up to ~1M pixels (auto-scaled down below 4K context, ~262K pixels at 1K).
 - Thinking is forced off by default and can be enabled per-request in Inference Settings.
 - Concurrency/context changes trigger an engine reload (~1–2 min for vLLM; ~8 s for llama.cpp on NVMe).
@@ -57,14 +57,12 @@ journalctl -u mavi-vllm-platform -n 100 --no-pager
 journalctl -u mavi-vllm-gateway -n 100 --no-pager
 journalctl -u qwen3.8-vllm -n 100 --no-pager
 
-Verification & Evidence
+Verification
 - Isolated backend & script tests: ctest --test-dir build --output-on-failure
-- Existing platform.sqlite3 and secret.key remain compatible across binary upgrades; re-run real GPU validation on target hardware after upgrades.
+- Existing platform.sqlite3 and secret.key remain compatible across binary upgrades; re-run GPU validation on target hardware after upgrades.
 - GGUF loader byte-equivalence test: /home/mavi/inference/venv-vllm/bin/python tests/test_loader_memory.py
 - Frontend DOM tests: npm run test:ui (after npm ci)
 - Post-deploy E2E smoke check: MAVI_API_KEY=<key> bash scripts/verify-deployment.sh
-- Reference live validation artifacts (on original delivery host): data/integration-validation.json, data/production-qa/stability-results.json, stability-summary.json, gateway-edge-cases.json, custom-settings-validation.json.
-- Reference stop/release check: VRAM dropped from 22,593 MiB to 215 MiB while management console stayed online; concurrent requests succeeded after restart.
 - Soak test: python tests/production_stability.py --soak-seconds 1200 (add --matrix for full tier sweep; run during maintenance windows).
 - Synthetic acceptance failures (400/408/413/429 and cancellations) remain in request stats; distinguish from production traffic by test key name and audit timestamps.
 
