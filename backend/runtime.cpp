@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -20,6 +21,7 @@
 #include <iostream>
 #include <sstream>
 #include <system_error>
+#include <tuple>
 
 extern char** environ;
 
@@ -180,6 +182,80 @@ void gpu_snapshot(Json& snapshot, const std::string& output) {
     std::array fields{"gpu_used", "gpu_total", "gpu_util", "gpu_temp", "gpu_power"};
     for (size_t i = 0; i < fields.size(); ++i) snapshot[fields[i]] = numeric(trim(values[i + 2]));
 }
+
+std::string read_sysfs(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) return {};
+    std::string line;
+    std::getline(input, line);
+    return trim(line);
+}
+
+std::filesystem::path find_amdgpu_device() {
+    auto override_path = env("MAVI_AMDGPU_DRM_PATH", "");
+    if (override_path == "none") return {};
+    if (!override_path.empty()) return std::filesystem::path(override_path);
+    std::error_code ec;
+    const std::filesystem::path drm("/sys/class/drm");
+    if (!std::filesystem::is_directory(drm, ec)) return {};
+    std::vector<std::filesystem::path> cards;
+    for (const auto& entry : std::filesystem::directory_iterator(drm, ec)) {
+        auto name = entry.path().filename().string();
+        if (name.starts_with("card") && name.find('-') == std::string::npos) cards.push_back(entry.path());
+    }
+    std::sort(cards.begin(), cards.end());
+    for (const auto& card : cards) {
+        auto dev = card / "device";
+        if (read_sysfs(dev / "vendor") == "0x1002" && !read_sysfs(dev / "mem_info_vram_total").empty())
+            return dev;
+    }
+    return {};
+}
+
+bool amdgpu_snapshot(Json& snapshot) {
+    auto dev = find_amdgpu_device();
+    if (dev.empty()) return false;
+    auto total_str = read_sysfs(dev / "mem_info_vram_total");
+    if (total_str.empty()) return false;
+    double total_bytes = numeric(total_str);
+    if (total_bytes <= 0) return false;
+    double used_bytes = numeric(read_sysfs(dev / "mem_info_vram_used"));
+    snapshot["gpu_total"] = total_bytes / (1024.0 * 1024.0);
+    snapshot["gpu_used"] = used_bytes / (1024.0 * 1024.0);
+    snapshot["gpu_util"] = numeric(read_sysfs(dev / "gpu_busy_percent"));
+
+    auto custom_name = env("MAVI_GPU_NAME", "");
+    if (!custom_name.empty()) {
+        snapshot["gpu_name"] = custom_name;
+    } else {
+        auto product = read_sysfs(dev / "product_name");
+        if (!product.empty()) snapshot["gpu_name"] = product;
+        else if (read_sysfs(dev / "device") == "0x1586") snapshot["gpu_name"] = "AMD Radeon 8060S (gfx1151)";
+        else snapshot["gpu_name"] = "AMD Radeon GPU (amdgpu)";
+    }
+
+    auto driver = read_sysfs("/sys/module/amdgpu/version");
+    if (driver.empty()) {
+        struct utsname uts{};
+        if (uname(&uts) == 0) driver = std::string("amdgpu / Linux ") + uts.release;
+        else driver = "amdgpu";
+    }
+    snapshot["driver"] = driver;
+
+    std::error_code ec;
+    auto hwmon = dev / "hwmon";
+    if (std::filesystem::is_directory(hwmon, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(hwmon, ec)) {
+            auto temp = read_sysfs(entry.path() / "temp1_input");
+            if (!temp.empty()) snapshot["gpu_temp"] = numeric(temp) / 1000.0;
+            auto power = read_sysfs(entry.path() / "power1_average");
+            if (power.empty()) power = read_sysfs(entry.path() / "power1_input");
+            if (!power.empty()) snapshot["gpu_power"] = numeric(power) / 1000000.0;
+            if (!temp.empty() || !power.empty()) break;
+        }
+    }
+    return true;
+}
 }
 
 Task<> Runtime::monitor() {
@@ -193,7 +269,7 @@ Task<> Runtime::monitor() {
         "--query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
         "--format=csv,noheader,nounits"};
     const std::vector<std::string> status_args = {
-        env("MAVI_SYSTEMCTL", "/usr/bin/systemctl"), "show", std::string(engine_unit), "-p", "ActiveState",
+        env("MAVI_SYSTEMCTL", "/usr/bin/systemctl"), "show", engine_unit_name(), "-p", "ActiveState",
         "-p", "SubState", "-p", "NRestarts", "-p", "ActiveEnterTimestampMonotonic"};
     for (;;) {
         auto started = Clock::now();
@@ -207,6 +283,7 @@ Task<> Runtime::monitor() {
         try {
             gpu_snapshot(snapshot, co_await command(gpu_args, 8));
         } catch (const std::exception&) {}
+        if (snapshot["gpu_total"].get<double>() <= 0) amdgpu_snapshot(snapshot);
         Json service = {{"ActiveState", "unknown"}};
         try {
             std::istringstream input(co_await command(status_args));
@@ -255,15 +332,25 @@ Task<> Runtime::monitor() {
         auto active = service.value("ActiveState", "");
         const char* state = healthy ? "running" : active == "deactivating" ? "stopping" :
             (active == "active" || active == "activating") ? "loading" : active == "failed" ? "error" : "stopped";
+        auto metric_val = [&](const char* primary, const char* fallback) {
+            if (metrics.values.contains(primary)) return metrics.values.value(primary, 0.0);
+            return metrics.values.value(fallback, 0.0);
+        };
+        auto prev_metric_val = [&](const char* primary, const char* fallback) {
+            if (previous.contains(primary)) return previous.value(primary, 0.0);
+            return previous.value(fallback, 0.0);
+        };
         if (healthy) {
-            snapshot["running"] = metrics.values.value("vllm:num_requests_running", 0.0);
-            snapshot["waiting"] = metrics.values.value("vllm:num_requests_waiting", 0.0);
-            snapshot["kv_usage"] = metrics.values.value("vllm:kv_cache_usage_perc", 0.0);
+            snapshot["running"] = metric_val("vllm:num_requests_running", "llamacpp:requests_processing");
+            snapshot["waiting"] = metric_val("vllm:num_requests_waiting", "llamacpp:requests_deferred");
+            snapshot["kv_usage"] = metric_val("vllm:kv_cache_usage_perc", "llamacpp:kv_cache_usage_ratio");
             if (fresh && !previous.empty()) {
-                const std::pair<const char*, const char*> rates[] = {
-                    {"vllm:generation_tokens_total", "output_tps"}, {"vllm:prompt_tokens_total", "input_tps"}};
-                for (const auto& [key, field] : rates) {
-                    auto current = metrics.values.value(key, 0.0), old = previous.value(key, 0.0);
+                const std::tuple<const char*, const char*, const char*> rates[] = {
+                    {"vllm:generation_tokens_total", "llamacpp:tokens_predicted_total", "output_tps"},
+                    {"vllm:prompt_tokens_total", "llamacpp:prompt_tokens_total", "input_tps"}};
+                for (const auto& [primary, fallback, field] : rates) {
+                    auto current = metric_val(primary, fallback);
+                    auto old = prev_metric_val(primary, fallback);
                     snapshot[field] = std::max(0.0, current >= old ? current - old : current) / std::max(1.0, tick - previous_time);
                 }
             }
@@ -272,9 +359,9 @@ Task<> Runtime::monitor() {
                 previous_time = tick;
             }
         } else previous = Json::object();
-        auto draft = metrics.values.value("vllm:spec_decode_num_draft_tokens_total", 0.0);
-        snapshot["mtp_acceptance"] = draft > 0 ?
-            Json(metrics.values.value("vllm:spec_decode_num_accepted_tokens_total", 0.0) / draft) : Json();
+        auto draft = metric_val("vllm:spec_decode_num_draft_tokens_total", "llamacpp:spec_decode_num_draft_tokens_total");
+        auto accepted = metric_val("vllm:spec_decode_num_accepted_tokens_total", "llamacpp:spec_decode_num_accepted_tokens_total");
+        snapshot["mtp_acceptance"] = draft > 0 ? Json(accepted / draft) : Json();
         if (generation == transition_id_) {
             cache_ = {{"state", state}, {"hardware", snapshot}, {"metrics", std::move(metrics.values)},
                       {"service", service}, {"updated", tick}, {"mtp_acceptance", snapshot["mtp_acceptance"]},
@@ -309,7 +396,7 @@ Task<> Runtime::control(std::string action) {
     auto args = [&](const std::string& action) {
         std::vector<std::string> command;
         if (!sudo.empty()) command = {sudo, "-n"};
-        command.insert(command.end(), {systemctl, action, std::string(engine_unit), "--no-block"});
+        command.insert(command.end(), {systemctl, action, engine_unit_name(), "--no-block"});
         return command;
     };
     if (action == "start" || action == "restart") co_await command(args("reset-failed"));
@@ -323,7 +410,7 @@ void Runtime::transition(std::string_view state) {
 }
 
 Task<std::string> Runtime::logs() {
-    std::vector<std::string> args = {"/usr/bin/journalctl", "-u", std::string(engine_unit),
+    std::vector<std::string> args = {"/usr/bin/journalctl", "-u", engine_unit_name(),
                                      "-n", "120", "--no-pager", "-o", "short-iso"};
     std::string result;
     try {
@@ -351,6 +438,64 @@ Task<std::string> Runtime::logs() {
     auto pixels = image_max_pixels(context);
     store.set_meta("applied_config", Json{{"concurrency", concurrency}, {"context_length", context},
                                           {"image_max_pixels", pixels}});
+    if (env("MAVI_ENGINE_BACKEND", "vllm") == "llamacpp") {
+        auto inference = std::filesystem::path(env("MAVI_INFERENCE_ROOT", "/home/meteor/inference"));
+        auto server = env("MAVI_LLAMA_SERVER", (inference / "llama.cpp/build/bin/llama-server").string());
+        auto model_dir = std::filesystem::path(env("MAVI_MODEL_DIR", "/home/meteor/models/Qwen4-35B-A3B-GGUF"));
+        auto model_file = env("MAVI_MODEL_FILE",
+                              (model_dir / "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf").string());
+        auto ple_file = env("MAVI_PLE_FILE",
+                            (model_dir / "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file").string());
+        auto mmproj_file = env("MAVI_MMPROJ_FILE", (model_dir / "mmproj-BF16.gguf").string());
+        auto total_ctx = std::max(context, context * concurrency);
+        auto max_img_tokens = std::clamp(pixels / 1024, 64, 1024);
+        if (!std::getenv("GGML_VK_VISIBLE_DEVICES")) setenv("GGML_VK_VISIBLE_DEVICES", "0", 0);
+        std::vector<std::string> args = {
+            server,
+            "--model", model_file,
+            "--alias", std::string(model),
+            "--host", "127.0.0.1",
+            "--port", std::to_string(port_env("MAVI_UPSTREAM_PORT", 8000)),
+            "--api-key", store.internal_key(),
+            "--parallel", std::to_string(concurrency),
+            "--ctx-size", std::to_string(total_ctx),
+            "-ngl", "999",
+            "--flash-attn", "on",
+            "--jinja",
+            "--metrics",
+            "--batch-size", env("MAVI_LLAMA_BATCH_SIZE", "4096"),
+            "--ubatch-size", env("MAVI_LLAMA_UBATCH_SIZE", "2048")};
+        auto device = env("MAVI_LLAMA_DEVICE", "");
+        if (!device.empty()) {
+            args.push_back("--device");
+            args.push_back(device);
+        }
+        if (!ple_file.empty()) {
+            args.push_back("--ple");
+            args.push_back(ple_file);
+            args.push_back("-ot");
+            args.push_back("per_layer_token_embd=CPU");
+        }
+        if (!mmproj_file.empty()) {
+            args.push_back("--mmproj");
+            args.push_back(mmproj_file);
+            args.push_back("--image-min-tokens");
+            args.push_back(env("MAVI_IMAGE_MIN_TOKENS", "64"));
+            args.push_back("--image-max-tokens");
+            args.push_back(std::to_string(max_img_tokens));
+        }
+        if (env("MAVI_ENABLE_MTP", "1") != "0") {
+            args.push_back("--spec-type");
+            args.push_back("draft-mtp");
+            args.push_back("--spec-draft-n-max");
+            args.push_back(env("MAVI_MTP_DRAFT_MAX", "2"));
+        }
+        std::vector<char*> argv;
+        for (auto& arg : args) argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        execv(argv[0], argv.data());
+        throw std::system_error(errno, std::generic_category(), "Cannot start llama-server");
+    }
     auto home = std::filesystem::path(env("MAVI_INFERENCE_ROOT", "/home/mavi/inference"));
     auto bin = home / "venv-vllm/bin";
     auto cuda = home / "venv-vllm/lib/python3.12/site-packages/nvidia/cu13";

@@ -16,8 +16,22 @@ namespace {
 const Json defaults = {{"served_model_name", model}, {"concurrency", 2}, {"context_length", 12288},
                        {"thinking_enabled", false}, {"autostart_inference", true}};
 constexpr std::array concurrency_levels{1, 2, 4, 8};
-constexpr std::array context_limits{24576, 12288, 6144, 1024};
-const Json default_calibration = {{"kv_tokens", 35659}, {"concurrency", 1}};
+constexpr std::array default_context_limits{24576, 12288, 6144, 1024};
+constexpr std::array strix_halo_context_limits{32768, 32768, 16384, 8192};
+
+bool is_strix_halo_tier() {
+    const char* tier = std::getenv("MAVI_CAPACITY_TIER");
+    return tier && std::string_view(tier) == "strix-halo-64g";
+}
+
+const std::array<int, 4>& active_context_limits() {
+    return is_strix_halo_tier() ? strix_halo_context_limits : default_context_limits;
+}
+
+Json default_calibration() {
+    if (is_strix_halo_tier()) return {{"kv_tokens", 131072}, {"concurrency", 1}};
+    return {{"kv_tokens", 35659}, {"concurrency", 1}};
+}
 
 struct Statement {
     sqlite3* db;
@@ -86,8 +100,9 @@ Range range(int n) {
 }
 
 int envelope(int n, Range r) {
-    return ((1 - r.fraction) * context_limits[r.lower] * concurrency_levels[r.lower] +
-            r.fraction * context_limits[r.upper] * concurrency_levels[r.upper]) / n;
+    const auto& limits = active_context_limits();
+    return ((1 - r.fraction) * limits[r.lower] * concurrency_levels[r.lower] +
+            r.fraction * limits[r.upper] * concurrency_levels[r.upper]) / n;
 }
 
 Json profile(int n, const Json& calibration, const Json& measured) {
@@ -116,6 +131,10 @@ double now() {
 std::string env(const char* name, std::string fallback) {
     const char* value = std::getenv(name);
     return value ? value : std::move(fallback);
+}
+
+std::string engine_unit_name() {
+    return env("MAVI_ENGINE_UNIT", std::string(engine_unit));
 }
 
 std::string read_file(const std::filesystem::path& path) {
@@ -255,8 +274,10 @@ void Store::initialize() {
             set_meta("keys_initialized", true);
         }
         if (meta("calibration").is_null()) {
-            auto calibration = default_calibration;
-            calibration["source"] = "该主机视觉 + MTP 启动实测";
+            auto calibration = default_calibration();
+            calibration["source"] = is_strix_halo_tier()
+                ? "AMD Strix Halo 64G VRAM · Qwen4-35B-A3B 视觉 + MTP"
+                : "该主机视觉 + MTP 启动实测";
             calibration["measured_at"] = now();
             set_meta("calibration", calibration);
         }
@@ -342,11 +363,11 @@ Json Store::usage() {
 }
 
 Json Store::capacity(int concurrency) {
-    return profile(concurrency, meta("calibration", default_calibration), meta("capacity_profiles", Json::object()));
+    return profile(concurrency, meta("calibration", default_calibration()), meta("capacity_profiles", Json::object()));
 }
 
 Json Store::recommendations() {
-    auto calibration = meta("calibration", default_calibration);
+    auto calibration = meta("calibration", default_calibration());
     auto measured = meta("capacity_profiles", Json::object());
     Json anchors = Json::array(), all = Json::array();
     for (int n = 1; n <= 8; ++n) {

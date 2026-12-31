@@ -443,6 +443,98 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(json.loads(args[args.index("--mm-processor-kwargs") + 1])["size"]["longest_edge"], 262144)
         self.assertEqual(self.overview()["applied"], {"concurrency": 8, "context_length": 1024, "image_max_pixels": 262144})
 
+    def test_llamacpp_engine_launcher_and_strix_halo_tier(self):
+        root = self.root / "strix"
+        shutil.copytree(ROOT / "static", root / "static")
+        admin_port, gateway_port = free_port(), free_port()
+        while gateway_port == admin_port:
+            gateway_port = free_port()
+        drm = root / "mock_drm"
+        hwmon = drm / "hwmon/hwmon0"
+        hwmon.mkdir(parents=True)
+        (drm / "vendor").write_text("0x1002\n")
+        (drm / "device").write_text("0x1586\n")
+        (drm / "mem_info_vram_total").write_text(str(64 * 1024 ** 3) + "\n")
+        (drm / "mem_info_vram_used").write_text(str(24 * 1024 ** 3) + "\n")
+        (drm / "gpu_busy_percent").write_text("67\n")
+        (hwmon / "temp1_input").write_text("54000\n")
+        (hwmon / "power1_average").write_text("48000000\n")
+        class FakeLlamaCpp(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *args): pass
+            def do_GET(self):
+                if self.path == "/metrics":
+                    body = (
+                        "llamacpp:requests_processing 2\n"
+                        "llamacpp:requests_deferred 1\n"
+                        "llamacpp:kv_cache_usage_ratio 0.25\n"
+                        "llamacpp:prompt_tokens_total 640\n"
+                        "llamacpp:tokens_predicted_total 48\n"
+                        "llamacpp:spec_decode_num_draft_tokens_total 20\n"
+                        "llamacpp:spec_decode_num_accepted_tokens_total 15\n"
+                    ).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+        llama_fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlamaCpp)
+        self.addCleanup(llama_fake.server_close)
+        threading.Thread(target=llama_fake.serve_forever, kwargs={"poll_interval": .025}, daemon=True).start()
+        self.addCleanup(llama_fake.shutdown)
+        env = {**self.env, "MAVI_PLATFORM_ROOT": str(root), "MAVI_ADMIN_PORT": str(admin_port),
+               "MAVI_GATEWAY_PORT": str(gateway_port), "MAVI_UPSTREAM_PORT": str(llama_fake.server_port),
+               "MAVI_CAPACITY_TIER": "strix-halo-64g", "MAVI_ENGINE_BACKEND": "llamacpp",
+               "MAVI_ENGINE_UNIT": "mavi-llamacpp.service", "MAVI_AMDGPU_DRM_PATH": str(drm),
+               "MAVI_LLAMA_DEVICE": "Vulkan0"}
+        self.start_backend("admin", admin_port, "/api/health", env)
+        auth = self.login(port=admin_port)
+        view = eventually(lambda: (v := request(admin_port, "GET", "/api/overview", headers=auth)[1])
+                          ["runtime"]["hardware"].get("gpu_total", 0) > 0 and v)
+        hw = view["runtime"]["hardware"]
+        self.assertEqual(hw["gpu_name"], "AMD Radeon 8060S (gfx1151)")
+        self.assertEqual(int(hw["gpu_total"]), 65536)
+        self.assertEqual(int(hw["gpu_used"]), 24576)
+        self.assertEqual(int(hw["gpu_util"]), 67)
+        self.assertEqual(int(hw["gpu_temp"]), 54)
+        self.assertEqual(int(hw["gpu_power"]), 48)
+        self.assertEqual(int(hw["running"]), 2)
+        self.assertEqual(int(hw["waiting"]), 1)
+        self.assertAlmostEqual(hw["kv_usage"], 0.25, places=3)
+        self.assertAlmostEqual(view["runtime"]["mtp_acceptance"], 0.75, places=3)
+        recs = request(admin_port, "GET", "/api/recommendations", headers=auth)[1]
+        profiles = {p["concurrency"]: p for p in recs["custom_profiles"]}
+        self.assertEqual(profiles[4]["max_context"], 16384)
+        self.assertEqual(profiles[8]["max_context"], 8192)
+        cfg = dict(view["config"], concurrency=4, context_length=4096, apply_restart=False)
+        self.assertEqual(request(admin_port, "POST", "/api/settings", cfg, auth)[0], 200)
+        inference = root / "inference"
+        server = inference / "llama.cpp/build/bin/llama-server"
+        server.parent.mkdir(parents=True)
+        server.write_text("#!/usr/bin/python3\nimport json,os,sys\n"
+                          "print(json.dumps({'args':sys.argv[1:],'vk':os.environ.get('GGML_VK_VISIBLE_DEVICES')}))\n")
+        server.chmod(0o755)
+        model_dir = root / "models/Qwen4-35B-A3B-GGUF"
+        result = subprocess.run([str(BACKEND), "engine"],
+                                env={**env, "MAVI_INFERENCE_ROOT": str(inference), "MAVI_MODEL_DIR": str(model_dir)},
+                                check=True, capture_output=True, text=True)
+        payload = json.loads(result.stdout)
+        args = payload["args"]
+        self.assertEqual(payload["vk"], "0")
+        self.assertEqual(args[args.index("--parallel") + 1], "4")
+        self.assertEqual(args[args.index("--ctx-size") + 1], "16384")
+        self.assertEqual(args[args.index("--image-max-tokens") + 1], "1024")
+        self.assertEqual(args[args.index("--device") + 1], "Vulkan0")
+        self.assertIn("--ple", args)
+        self.assertIn("--mmproj", args)
+        self.assertIn("--metrics", args)
+        self.assertEqual(args[args.index("-ot") + 1], "per_layer_token_embd=CPU")
+        self.assertTrue(args[args.index("--api-key") + 1].startswith("sk-internal-"))
+
     def test_python_database_compatibility(self):
         try:
             from cryptography.fernet import Fernet

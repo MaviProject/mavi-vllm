@@ -1,0 +1,158 @@
+#!/bin/bash
+set -euo pipefail
+
+user="${MAVI_USER:-meteor}"
+home_dir="$(eval echo "~$user")"
+app="${MAVI_APP_DIR:-$home_dir/mavi-vllm-platform}"
+inference="${MAVI_INFERENCE_ROOT:-$home_dir/inference}"
+model_dir="${MAVI_MODEL_DIR:-$home_dir/models/Qwen4-35B-A3B-GGUF}"
+binary=/usr/local/bin/mavi-vllm-backend
+engine="${MAVI_ENGINE_UNIT:-mavi-llamacpp.service}"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Please run as root (e.g. sudo bash scripts/install-amd-strix-halo.sh)" >&2
+  exit 1
+fi
+
+usermod -aG render,video "$user"
+
+/usr/sbin/runuser -u "$user" -- cmake -S "$app" -B "$app/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+/usr/sbin/runuser -u "$user" -- cmake --build "$app/build" --parallel "${MAVI_BACKEND_BUILD_JOBS:-$(nproc)}"
+
+engine_enabled=1
+engine_running=1
+if [ -f "$app/data/platform.sqlite3" ]; then
+  systemctl is-enabled --quiet "$engine" || engine_enabled=0
+  systemctl is-active --quiet "$engine" || engine_running=0
+fi
+
+install -m 0755 -o root -g root "$app/build/mavi-backend" "$binary.new"
+mv -Tf "$binary.new" "$binary"
+
+cat > /etc/sudoers.d/mavi-vllm-platform <<SUDO
+$user ALL=(root) NOPASSWD: /usr/bin/systemctl start $engine --no-block, /usr/bin/systemctl stop $engine --no-block, /usr/bin/systemctl restart $engine --no-block, /usr/bin/systemctl enable $engine --no-block, /usr/bin/systemctl disable $engine --no-block, /usr/bin/systemctl reset-failed $engine --no-block
+SUDO
+chmod 440 /etc/sudoers.d/mavi-vllm-platform
+visudo -cf /etc/sudoers.d/mavi-vllm-platform
+
+cat > /etc/systemd/system/mavi-vllm-platform.service <<UNIT
+[Unit]
+Description=mavi_vllm management platform (AMD Strix Halo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$user
+Group=$user
+SupplementaryGroups=render video
+WorkingDirectory=$app
+Environment=MAVI_PLATFORM_ROOT=$app
+Environment=MAVI_ENGINE_UNIT=$engine
+Environment=MAVI_CAPACITY_TIER=strix-halo-64g
+ExecStart=$binary admin
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=false
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/mavi-vllm-gateway.service <<UNIT
+[Unit]
+Description=mavi OpenAI authenticated API gateway (AMD Strix Halo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$user
+Group=$user
+WorkingDirectory=$app
+Environment=MAVI_PLATFORM_ROOT=$app
+Environment=MAVI_ENGINE_UNIT=$engine
+Environment=MAVI_CAPACITY_TIER=strix-halo-64g
+ExecStart=$binary gateway
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > "/etc/systemd/system/$engine" <<UNIT
+[Unit]
+Description=Qwen4-35B-A3B llama.cpp inference engine managed by mavi (AMD Strix Halo)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=$user
+Group=$user
+SupplementaryGroups=render video
+WorkingDirectory=$app
+Environment=MAVI_PLATFORM_ROOT=$app
+Environment=MAVI_ENGINE_BACKEND=llamacpp
+Environment=MAVI_ENGINE_UNIT=$engine
+Environment=MAVI_CAPACITY_TIER=strix-halo-64g
+Environment=MAVI_INFERENCE_ROOT=$inference
+Environment=MAVI_MODEL_DIR=$model_dir
+Environment=GGML_VK_VISIBLE_DEVICES=0
+Environment=MAVI_LLAMA_DEVICE=Vulkan0
+Environment=MAVI_ENABLE_MTP=1
+ExecStart=$binary engine
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl stop "$engine" 2>/dev/null || true
+
+if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+  ufw allow 20204/tcp comment 'mavi vLLM management'
+fi
+
+systemctl enable mavi-vllm-platform.service mavi-vllm-gateway.service
+if [ "$engine_enabled" -eq 1 ]; then
+  systemctl enable "$engine"
+else
+  systemctl disable "$engine"
+fi
+
+systemctl restart mavi-vllm-platform.service mavi-vllm-gateway.service
+systemctl is-active --quiet mavi-vllm-platform.service
+systemctl is-active --quiet mavi-vllm-gateway.service
+
+model_file="$model_dir/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+ple_file="$model_dir/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+mmproj_file="$model_dir/mmproj-BF16.gguf"
+llama_bin="$inference/llama.cpp/build/bin/llama-server"
+
+if [ "$engine_running" -eq 1 ] && [ -x "$llama_bin" ] && [ -f "$model_dir/.DOWNLOAD_VERIFIED" ] && \
+   [ -f "$model_file" ] && [ -f "$ple_file" ] && [ -f "$mmproj_file" ]; then
+  systemctl reset-failed "$engine" || true
+  systemctl start "$engine"
+  systemctl is-active --quiet "$engine"
+  echo "Engine $engine started."
+else
+  echo "Management platform & gateway are active. Engine $engine not started yet (waiting for verified model weights or llama-server binary)."
+fi
