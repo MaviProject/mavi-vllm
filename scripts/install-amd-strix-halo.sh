@@ -12,7 +12,13 @@ capacity_tier="${MAVI_CAPACITY_TIER:-strix-halo-96g}"
 target_gpu_mem_gib="${MAVI_TARGET_GPU_MEM_GIB:-96}"
 kv_cache_type="${MAVI_LLAMA_CACHE_TYPE:-q8_0}"
 cache_reuse="${MAVI_LLAMA_CACHE_REUSE:-256}"
-llama_accel="${MAVI_LLAMA_ACCEL:-vulkan}"
+if [ -n "${MAVI_LLAMA_ACCEL:-}" ]; then
+  llama_accel="$MAVI_LLAMA_ACCEL"
+elif [ -x "$inference/llama.cpp/build-rocm/bin/llama-server" ]; then
+  llama_accel="rocm"
+else
+  llama_accel="vulkan"
+fi
 if [ "$llama_accel" = "rocm" ] || [ "$llama_accel" = "hip" ]; then
   llama_server_bin="${MAVI_LLAMA_SERVER:-$inference/llama.cpp/build-rocm/bin/llama-server}"
   llama_device="${MAVI_LLAMA_DEVICE:-ROCm0}"
