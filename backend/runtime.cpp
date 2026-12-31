@@ -321,7 +321,8 @@ Task<> Runtime::monitor() {
         if (healthy) {
             try {
                 Upstream upstream(executor);
-                co_await upstream.open(upstream_port_, http::verb::get, "/metrics", "", "", 2);
+                co_await upstream.open(upstream_port_, http::verb::get, "/metrics", "",
+                                       store_.internal_key(), 2);
                 if (upstream.status() == 200) {
                     metrics = parse_metrics(co_await upstream.read_all(2 * 1024 * 1024));
                     fresh = true;

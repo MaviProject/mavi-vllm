@@ -464,6 +464,11 @@ class PlatformTests(unittest.TestCase):
             def log_message(self, *args): pass
             def do_GET(self):
                 if self.path == "/metrics":
+                    if not (self.headers.get("Authorization") or "").startswith("Bearer sk-internal-"):
+                        self.send_response(401)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
                     body = (
                         "llamacpp:requests_processing 2\n"
                         "llamacpp:requests_deferred 1\n"
