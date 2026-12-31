@@ -34,10 +34,13 @@ constexpr CapacityTier tier_nvidia_48g{"nvidia-48g", {32768, 32768, 16384, 8192}
                                        "NVIDIA 48G 显存档位 · 视觉 + MTP"};
 constexpr CapacityTier tier_strix_halo_64g{"strix-halo-64g", {32768, 32768, 16384, 8192}, 131072,
                                            "AMD Strix Halo 64G VRAM · Qwen4-35B-A3B 视觉 + MTP"};
+constexpr CapacityTier tier_strix_halo_96g{"strix-halo-96g", {65536, 32768, 16384, 8192}, 196608,
+                                           "AMD Strix Halo 96G 统一显存 · Qwen4-35B-A3B 视觉 + MTP"};
 
 const CapacityTier& active_capacity_tier() {
     const char* raw = std::getenv("MAVI_CAPACITY_TIER");
     std::string_view tier = raw ? std::string_view(raw) : std::string_view{};
+    if (tier == "strix-halo-96g") return tier_strix_halo_96g;
     if (tier == "strix-halo-64g") return tier_strix_halo_64g;
     if (tier == "nvidia-16g" || tier == "rtx40-16g" || tier == "rtx50-16g") return tier_nvidia_16g;
     if (tier == "nvidia-32g" || tier == "rtx40-32g" || tier == "rtx50-32g") return tier_nvidia_32g;

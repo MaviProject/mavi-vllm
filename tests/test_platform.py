@@ -540,6 +540,29 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(args[args.index("-ot") + 1], "per_layer_token_embd=CPU")
         self.assertTrue(args[args.index("--api-key") + 1].startswith("sk-internal-"))
 
+        # Verify strix-halo-96g tier and unified VRAM + GTT telemetry reporting
+        (drm / "mem_info_gtt_total").write_text(str(32 * 1024 ** 3) + "\n")
+        (drm / "mem_info_gtt_used").write_text(str(1 * 1024 ** 3) + "\n")
+        root96 = self.root / "strix96"
+        shutil.copytree(ROOT / "static", root96 / "static")
+        admin96, gateway96 = free_port(), free_port()
+        while gateway96 == admin96:
+            gateway96 = free_port()
+        env96 = {**env, "MAVI_PLATFORM_ROOT": str(root96), "MAVI_ADMIN_PORT": str(admin96),
+                 "MAVI_GATEWAY_PORT": str(gateway96), "MAVI_CAPACITY_TIER": "strix-halo-96g",
+                 "MAVI_AMDGPU_INCLUDE_GTT": "1"}
+        self.start_backend("admin", admin96, "/api/health", env96)
+        auth96 = self.login(port=admin96)
+        view96 = eventually(lambda: (v := request(admin96, "GET", "/api/overview", headers=auth96)[1])
+                            ["runtime"]["hardware"].get("gpu_total", 0) > 0 and v)
+        self.assertEqual(int(view96["runtime"]["hardware"]["gpu_total"]), 98304)
+        self.assertEqual(int(view96["runtime"]["hardware"]["gpu_used"]), 25600)
+        recs96 = request(admin96, "GET", "/api/recommendations", headers=auth96)[1]
+        profiles96 = {p["concurrency"]: p for p in recs96["custom_profiles"]}
+        self.assertEqual(profiles96[1]["max_context"], 65536)
+        self.assertEqual(profiles96[4]["max_context"], 16384)
+        self.assertEqual(profiles96[8]["max_context"], 8192)
+
     def test_nvidia_rtx40_rtx50_monitoring_tiers_and_launchers(self):
         root = self.root / "rtx50"
         shutil.copytree(ROOT / "static", root / "static")

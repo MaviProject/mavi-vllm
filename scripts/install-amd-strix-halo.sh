@@ -8,6 +8,9 @@ inference="${MAVI_INFERENCE_ROOT:-$home_dir/inference}"
 model_dir="${MAVI_MODEL_DIR:-$home_dir/models/Qwen4-35B-A3B-GGUF}"
 binary=/usr/local/bin/mavi-vllm-backend
 engine="${MAVI_ENGINE_UNIT:-mavi-llamacpp.service}"
+capacity_tier="${MAVI_CAPACITY_TIER:-strix-halo-96g}"
+target_gpu_mem_gib="${MAVI_TARGET_GPU_MEM_GIB:-96}"
+kv_cache_type="${MAVI_LLAMA_CACHE_TYPE:-q8_0}"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Please run as root (e.g. sudo bash scripts/install-amd-strix-halo.sh)" >&2
@@ -15,6 +18,63 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 usermod -aG render,video "$user"
+
+# Configure 96 GiB unified GPU memory pool (BIOS VRAM + Linux TTM GTT = 96 GiB)
+# Keeping BIOS UMA at 64 GiB + 32 GiB GTT preserves ~62 GiB host RAM for Qwen4 PLE (20.3 GiB) + OS.
+if [ "${MAVI_CONFIGURE_GRUB_GPU_MEM:-1}" = "1" ] && [ -f /etc/default/grub ]; then
+  vram_bytes=0
+  for card in /sys/class/drm/card*/device; do
+    if [ -f "$card/vendor" ] && [ "$(cat "$card/vendor" 2>/dev/null)" = "0x1002" ] && [ -f "$card/mem_info_vram_total" ]; then
+      vram_bytes="$(cat "$card/mem_info_vram_total" 2>/dev/null || echo 0)"
+      break
+    fi
+  done
+  vram_gib=$(( vram_bytes / 1024 / 1024 / 1024 ))
+  gtt_gib=$(( target_gpu_mem_gib - vram_gib ))
+  if [ "$gtt_gib" -lt 16 ]; then
+    gtt_gib=16
+  fi
+  gtt_mib=$(( gtt_gib * 1024 ))
+  ttm_pages=$(( gtt_gib * 262144 ))
+  python3 - "$gtt_mib" "$ttm_pages" <<'PY'
+import pathlib, re, sys
+gtt_mib, ttm_pages = sys.argv[1], sys.argv[2]
+grub = pathlib.Path("/etc/default/grub")
+text = grub.read_text(encoding="utf-8")
+m = re.search(r'^GRUB_CMDLINE_LINUX_DEFAULT="([^"]*)"', text, flags=re.M)
+if m:
+    tokens = [t for t in m.group(1).split()
+              if not t.startswith(("amdgpu.gttsize=", "ttm.pages_limit=", "ttm.page_pool_size="))]
+    tokens += [f"amdgpu.gttsize={gtt_mib}", f"ttm.pages_limit={ttm_pages}", f"ttm.page_pool_size={ttm_pages}"]
+    new_line = f'GRUB_CMDLINE_LINUX_DEFAULT="{" ".join(tokens)}"'
+    new_text = text[:m.start()] + new_line + text[m.end():]
+    if new_text != text:
+        grub.write_text(new_text, encoding="utf-8")
+        print(f"UPDATED_GRUB={new_line}")
+PY
+  if command -v update-grub >/dev/null; then
+    update-grub >/dev/null
+  fi
+fi
+
+# Persist performance power profile across reboots so APU stays at full TDP ceiling
+if command -v powerprofilesctl >/dev/null; then
+  powerprofilesctl set performance 2>/dev/null || true
+  cat > /etc/systemd/system/mavi-performance-profile.service <<'UNIT'
+[Unit]
+Description=Set AMD Strix Halo power profile to performance for AI inference
+After=power-profiles-daemon.service
+Wants=power-profiles-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/powerprofilesctl set performance
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+fi
 
 /usr/sbin/runuser -u "$user" -- cmake -S "$app" -B "$app/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 /usr/sbin/runuser -u "$user" -- cmake --build "$app/build" --parallel "${MAVI_BACKEND_BUILD_JOBS:-$(nproc)}"
@@ -135,8 +195,10 @@ Group=$user
 SupplementaryGroups=render video
 WorkingDirectory=$app
 Environment=MAVI_PLATFORM_ROOT=$app
+Environment=MAVI_ENGINE_BACKEND=llamacpp
 Environment=MAVI_ENGINE_UNIT=$engine
-Environment=MAVI_CAPACITY_TIER=strix-halo-64g
+Environment=MAVI_CAPACITY_TIER=$capacity_tier
+Environment=MAVI_AMDGPU_INCLUDE_GTT=1
 ExecStart=$binary admin
 Restart=always
 RestartSec=3
@@ -161,7 +223,7 @@ Group=$user
 WorkingDirectory=$app
 Environment=MAVI_PLATFORM_ROOT=$app
 Environment=MAVI_ENGINE_UNIT=$engine
-Environment=MAVI_CAPACITY_TIER=strix-halo-64g
+Environment=MAVI_CAPACITY_TIER=$capacity_tier
 ExecStart=$binary gateway
 Restart=always
 RestartSec=3
@@ -192,11 +254,13 @@ WorkingDirectory=$app
 Environment=MAVI_PLATFORM_ROOT=$app
 Environment=MAVI_ENGINE_BACKEND=llamacpp
 Environment=MAVI_ENGINE_UNIT=$engine
-Environment=MAVI_CAPACITY_TIER=strix-halo-64g
+Environment=MAVI_CAPACITY_TIER=$capacity_tier
 Environment=MAVI_INFERENCE_ROOT=$inference
 Environment=MAVI_MODEL_DIR=$model_dir
 Environment=GGML_VK_VISIBLE_DEVICES=0
 Environment=MAVI_LLAMA_DEVICE=Vulkan0
+Environment=MAVI_LLAMA_CACHE_TYPE_K=$kv_cache_type
+Environment=MAVI_LLAMA_CACHE_TYPE_V=$kv_cache_type
 Environment=MAVI_ENABLE_MTP=1
 ExecStart=$binary engine
 Restart=on-failure
@@ -219,6 +283,10 @@ if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
 fi
 
 systemctl enable mavi-vllm-platform.service mavi-vllm-gateway.service
+if [ -f /etc/systemd/system/mavi-performance-profile.service ]; then
+  systemctl enable mavi-performance-profile.service
+  systemctl start mavi-performance-profile.service || true
+fi
 if [ "$engine_enabled" -eq 1 ]; then
   systemctl enable "$engine"
 else

@@ -11,11 +11,14 @@ While preserving full NVIDIA (`vLLM` and `llama.cpp` CUDA) compatibility, this b
 3. **`llama-server` Engine Launcher** (`backend/runtime.cpp`)
    - Enabled via `MAVI_ENGINE_BACKEND=llamacpp`; wires `--model`, `--ple ... -ot per_layer_token_embd=CPU` (when applicable), `--mmproj`, `--image-min-tokens`, `--image-max-tokens`, `--parallel`, `--ctx-size`, `--flash-attn on`, `--jinja`, `--metrics`, `--api-key`, and built-in MTP (`--spec-type draft-mtp`).
    - Defaults `GGML_VK_VISIBLE_DEVICES=0` (and supports `MAVI_LLAMA_DEVICE=Vulkan0`) so Vulkan binds to the hardware GPU instead of falling back to CPU `llvmpipe`.
-4. **Strix Halo 64G Capacity Tier & Configurable Engine Unit** (`backend/store.hpp`, `backend/store.cpp`)
-   - `MAVI_CAPACITY_TIER=strix-halo-64g` activates 64 GiB VRAM limits (`32768 / 32768 / 16384 / 8192` tokens across `1 / 2 / 4 / 8` concurrency).
+4. **Strix Halo 64G / 96G Unified Memory Tiers & Configurable Engine Unit** (`backend/store.hpp`, `backend/store.cpp`, `backend/runtime.cpp`)
+   - `MAVI_CAPACITY_TIER=strix-halo-96g` (default in installer) activates 96 GiB unified GPU memory limits (`65536 / 32768 / 16384 / 8192` tokens across `1 / 2 / 4 / 8` concurrency, `default_kv_tokens=196608`); `strix-halo-64g` remains supported for 64 GiB static VRAM setups.
+   - `MAVI_AMDGPU_INCLUDE_GTT=1` reports combined `VRAM + GTT` capacity and usage in the management console so unified-memory Strix Halo systems reflect the full 96 GiB GPU memory pool.
    - `MAVI_ENGINE_UNIT` allows customizing the engine systemd unit name (`mavi-llamacpp.service` in the Strix Halo installer).
-5. **Dedicated Installer & Desktop Autostart** (`scripts/install-amd-strix-halo.sh`)
+5. **Dedicated Installer, 96G Kernel Tuning & Desktop Autostart** (`scripts/install-amd-strix-halo.sh`)
    - Requires no NVIDIA/CUDA stack or `vllm-gguf-plugin`; adds the service user to `render` and `video` groups, installs the three systemd units, and starts inference once verified weights and `llama-server` are present.
+   - Automatically configures `/etc/default/grub` (`amdgpu.gttsize`, `ttm.pages_limit`, `ttm.page_pool_size`) so `BIOS VRAM + Linux GTT = 96 GiB` (e.g., `64 GiB VRAM + 32 GiB GTT = 96 GiB`, leaving ~62 GiB host RAM for Qwen4's 20.3 GiB PLE lookup table and Ubuntu without OOM risk). **Note:** avoid setting BIOS UMA statically to 96 GiB when running Qwen4-35B-A3B with PLE Q8_0, because the remaining ~30 GiB host RAM is tight for the 20.3 GiB PLE table plus desktop overhead.
+   - Installs `mavi-performance-profile.service` to persist `powerprofilesctl set performance` across reboots, and defaults to `--cache-type-k q8_0 --cache-type-v q8_0` to reduce high-concurrency KV footprint and P95 tail latency.
    - Configures optional GDM3 autologin (`MAVI_ENABLE_AUTOLOGIN=1`), GNOME autostart (`~/.config/autostart/mavi-vllm-platform.desktop`), desktop shortcut, and `/etc/firefox/policies/policies.json` to open `http://127.0.0.1:20204/` automatically on boot.
 
 ## Directory Layout (Default User: `meteor`)

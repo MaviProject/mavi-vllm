@@ -278,6 +278,13 @@ bool amdgpu_snapshot(Json& snapshot) {
     double total_bytes = numeric(total_str);
     if (total_bytes <= 0) return false;
     double used_bytes = numeric(read_sysfs(dev / "mem_info_vram_used"));
+    if (env("MAVI_AMDGPU_INCLUDE_GTT", "0") == "1") {
+        double gtt_total = numeric(read_sysfs(dev / "mem_info_gtt_total"));
+        if (gtt_total > 0) {
+            total_bytes += gtt_total;
+            used_bytes += numeric(read_sysfs(dev / "mem_info_gtt_used"));
+        }
+    }
     snapshot["gpu_total"] = total_bytes / (1024.0 * 1024.0);
     snapshot["gpu_used"] = used_bytes / (1024.0 * 1024.0);
     snapshot["gpu_util"] = numeric(read_sysfs(dev / "gpu_busy_percent"));
