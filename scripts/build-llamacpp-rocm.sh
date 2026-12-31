@@ -50,7 +50,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-PKGS=(hip-dev rocblas-dev hipblas-dev rocwmma-dev rocm-cmake rocminfo)
+PKGS=(hip-dev rocm-device-libs rocblas-dev hipblas-dev rocwmma-dev rocm-cmake rocminfo)
 
 if [ "$INSTALL_TOOLCHAIN" -eq 1 ] && [ ! -x /opt/rocm/lib/llvm/bin/clang++ ]; then
   if [ "$(id -u)" -ne 0 ]; then
@@ -87,6 +87,7 @@ PIN
 fi
 
 export PATH="/opt/rocm/bin:/opt/rocm/llvm/bin:$PATH"
+export ROCM_PATH=/opt/rocm
 export HIP_PATH=/opt/rocm
 export HIPCXX=/opt/rocm/lib/llvm/bin/clang++
 
@@ -98,6 +99,7 @@ cmake -S "$LLAMA_SRC" -B "$LLAMA_BUILD" -G Ninja \
   -DGGML_HIP=ON \
   -DAMDGPU_TARGETS="$AMDGPU_TARGETS" \
   -DGGML_HIP_ROCWMMA_FATTN=ON \
+  -DCMAKE_HIP_FLAGS="--rocm-path=/opt/rocm" \
   -DLLAMA_BUILD_TESTS=OFF \
   -DLLAMA_BUILD_EXAMPLES=OFF \
   -DLLAMA_BUILD_UI=OFF \
