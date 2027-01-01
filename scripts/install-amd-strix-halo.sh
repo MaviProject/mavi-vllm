@@ -91,6 +91,11 @@ WantedBy=multi-user.target
 UNIT
 fi
 
+# Prevent desktop auto-suspend/hibernate so the inference host stays reachable 24/7
+if [ "${MAVI_DISABLE_SLEEP:-1}" = "1" ]; then
+  systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+fi
+
 /usr/sbin/runuser -u "$user" -- cmake -S "$app" -B "$app/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 /usr/sbin/runuser -u "$user" -- cmake --build "$app/build" --parallel "${MAVI_BACKEND_BUILD_JOBS:-$(nproc)}"
 
