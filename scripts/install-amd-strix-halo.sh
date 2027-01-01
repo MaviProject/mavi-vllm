@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-user="${MAVI_USER:-meteor}"
+user="${MAVI_USER:-${SUDO_USER:-mavi}}"
 home_dir="$(eval echo "~$user")"
 app="${MAVI_APP_DIR:-$home_dir/mavi-vllm-platform}"
 inference="${MAVI_INFERENCE_ROOT:-$home_dir/inference}"
-model_dir="${MAVI_MODEL_DIR:-$home_dir/models/Qwen4-35B-A3B-GGUF}"
+model_dir="${MAVI_MODEL_DIR:-$inference/models/liuxing}"
 binary=/usr/local/bin/mavi-vllm-backend
 engine="${MAVI_ENGINE_UNIT:-mavi-llamacpp.service}"
 capacity_tier="${MAVI_CAPACITY_TIER:-strix-halo-96g}"
@@ -35,7 +35,7 @@ fi
 usermod -aG render,video "$user"
 
 # Configure 96 GiB unified GPU memory pool (BIOS VRAM + Linux TTM GTT = 96 GiB)
-# Keeping BIOS UMA at 64 GiB + 32 GiB GTT preserves ~62 GiB host RAM for Qwen4 PLE (20.3 GiB) + OS.
+# Keeping BIOS UMA at 64 GiB + 32 GiB GTT preserves ~62 GiB host RAM for OS and optional CPU-mapped embedding/PLE tables.
 if [ "${MAVI_CONFIGURE_GRUB_GPU_MEM:-1}" = "1" ] && [ -f /etc/default/grub ]; then
   vram_bytes=0
   for card in /sys/class/drm/card*/device; do
@@ -259,7 +259,7 @@ UNIT
 
 cat > "/etc/systemd/system/$engine" <<UNIT
 [Unit]
-Description=Qwen4-35B-A3B llama.cpp inference engine managed by mavi (AMD Strix Halo)
+Description=llama.cpp inference engine managed by mavi (AMD Strix Halo)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=600
@@ -320,17 +320,19 @@ systemctl restart mavi-vllm-platform.service mavi-vllm-gateway.service
 systemctl is-active --quiet mavi-vllm-platform.service
 systemctl is-active --quiet mavi-vllm-gateway.service
 
-model_file="$model_dir/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
-ple_file="$model_dir/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
-mmproj_file="$model_dir/mmproj-BF16.gguf"
 llama_bin="$llama_server_bin"
+has_gguf=0
+if [ -n "${MAVI_MODEL_FILE:-}" ] && [ -f "$MAVI_MODEL_FILE" ]; then
+  has_gguf=1
+elif [ -d "$model_dir" ] && find "$model_dir" -type f -name '*.gguf' ! -name 'mmproj*' ! -name 'mtp*' | grep -q .; then
+  has_gguf=1
+fi
 
-if [ "$engine_running" -eq 1 ] && [ -x "$llama_bin" ] && [ -f "$model_dir/.DOWNLOAD_VERIFIED" ] && \
-   [ -f "$model_file" ] && [ -f "$ple_file" ] && [ -f "$mmproj_file" ]; then
+if [ "$engine_running" -eq 1 ] && [ -x "$llama_bin" ] && [ "$has_gguf" -eq 1 ]; then
   systemctl reset-failed "$engine" || true
   systemctl start "$engine"
   systemctl is-active --quiet "$engine"
   echo "Engine $engine started."
 else
-  echo "Management platform & gateway are active. Engine $engine not started yet (waiting for verified model weights or llama-server binary)."
+  echo "Management platform & gateway are active. Engine $engine not started yet (waiting for model weights or llama-server binary)."
 fi

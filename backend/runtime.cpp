@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <climits>
@@ -296,7 +297,7 @@ bool amdgpu_snapshot(Json& snapshot) {
     } else {
         auto product = read_sysfs(dev / "product_name");
         if (!product.empty()) snapshot["gpu_name"] = product;
-        else if (device_id == "0x1586") snapshot["gpu_name"] = "AMD Radeon 8060S (gfx1151)";
+        else if (device_id == "0x1586") snapshot["gpu_name"] = "AMD Radeon Graphics (gfx1151)";
         else snapshot["gpu_name"] = "AMD Radeon GPU (amdgpu)";
     }
     snapshot["gpu_arch"] = device_id == "0x1586" ? "RDNA 3.5 (gfx1151)" : "AMDGPU";
@@ -511,21 +512,52 @@ Task<std::string> Runtime::logs() {
     store.set_meta("applied_config", Json{{"concurrency", concurrency}, {"context_length", context},
                                           {"image_max_pixels", pixels}});
     if (env("MAVI_ENGINE_BACKEND", "vllm") == "llamacpp") {
-        auto inference = std::filesystem::path(env("MAVI_INFERENCE_ROOT", "/home/meteor/inference"));
+        auto inference = std::filesystem::path(env("MAVI_INFERENCE_ROOT", "/home/mavi/inference"));
         auto server = env("MAVI_LLAMA_SERVER", (inference / "llama.cpp/build/bin/llama-server").string());
-        auto model_dir = std::filesystem::path(env("MAVI_MODEL_DIR", "/home/meteor/models/Qwen4-35B-A3B-GGUF"));
+        auto model_dir = std::filesystem::path(env("MAVI_MODEL_DIR", (inference / "models" / model).string()));
         std::error_code ec;
+        auto find_first_file = [&](const std::filesystem::path& base, auto predicate) -> std::string {
+            if (!std::filesystem::is_directory(base, ec)) return {};
+            std::vector<std::filesystem::path> matches;
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                     base, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                if (entry.is_regular_file(ec) && predicate(entry.path())) matches.push_back(entry.path());
+            }
+            if (matches.empty()) return {};
+            std::sort(matches.begin(), matches.end());
+            return matches.front().string();
+        };
+        auto is_aux_name = [](const std::string& lower_name) {
+            return lower_name.starts_with("mmproj") || lower_name.starts_with("mtp") ||
+                   lower_name.find("engram") != std::string::npos;
+        };
+        auto to_lower = [](std::string s) {
+            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
         bool liuxing_layout = !std::getenv("MAVI_MODEL_FILE") &&
                               std::filesystem::is_regular_file(model_dir / "liuxing-UD-Q4_K_M.gguf", ec);
-        auto model_file = env("MAVI_MODEL_FILE",
-                              (liuxing_layout ? model_dir / "liuxing-UD-Q4_K_M.gguf"
-                                              : model_dir / "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
-                                  .string());
+        std::string model_file;
+        if (const char* raw_model = std::getenv("MAVI_MODEL_FILE"); raw_model && *raw_model) {
+            model_file = raw_model;
+        } else if (liuxing_layout) {
+            model_file = (model_dir / "liuxing-UD-Q4_K_M.gguf").string();
+        } else {
+            model_file = find_first_file(model_dir, [&](const std::filesystem::path& p) {
+                auto ext = to_lower(p.extension().string());
+                auto name = to_lower(p.filename().string());
+                return ext == ".gguf" && !is_aux_name(name);
+            });
+            if (model_file.empty()) model_file = (model_dir / "model.gguf").string();
+        }
         std::string ple_file;
         if (const char* raw_ple = std::getenv("MAVI_PLE_FILE")) {
             ple_file = raw_ple;
         } else if (!liuxing_layout) {
-            ple_file = (model_dir / "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file").string();
+            ple_file = find_first_file(model_dir / "engram", [&](const std::filesystem::path& p) {
+                auto ext = to_lower(p.extension().string());
+                return ext == ".gguf_file" || ext == ".gguf";
+            });
         }
         std::string mmproj_file;
         if (const char* raw_mmproj = std::getenv("MAVI_MMPROJ_FILE")) {
@@ -534,7 +566,15 @@ Task<std::string> Runtime::logs() {
             auto candidate = model_dir / "mmproj-liuxing-BF16.gguf";
             if (std::filesystem::is_regular_file(candidate, ec)) mmproj_file = candidate.string();
         } else {
-            mmproj_file = (model_dir / "mmproj-BF16.gguf").string();
+            auto candidate = model_dir / "mmproj-BF16.gguf";
+            if (std::filesystem::is_regular_file(candidate, ec)) {
+                mmproj_file = candidate.string();
+            } else {
+                mmproj_file = find_first_file(model_dir, [&](const std::filesystem::path& p) {
+                    auto name = to_lower(p.filename().string());
+                    return to_lower(p.extension().string()) == ".gguf" && name.starts_with("mmproj");
+                });
+            }
         }
         std::string mtp_file;
         if (const char* raw_mtp = std::getenv("MAVI_MTP_FILE")) {
@@ -542,6 +582,11 @@ Task<std::string> Runtime::logs() {
         } else if (liuxing_layout) {
             auto candidate = model_dir / "mtp-liuxing-Q4_0.gguf";
             if (std::filesystem::is_regular_file(candidate, ec)) mtp_file = candidate.string();
+        } else {
+            mtp_file = find_first_file(model_dir, [&](const std::filesystem::path& p) {
+                auto name = to_lower(p.filename().string());
+                return to_lower(p.extension().string()) == ".gguf" && name.starts_with("mtp");
+            });
         }
         auto total_ctx = std::max(context, context * concurrency);
         auto max_img_tokens = std::clamp(pixels / 1024, 64, 1024);

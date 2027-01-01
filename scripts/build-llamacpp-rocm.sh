@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # Build llama.cpp (llama-server) with AMD ROCm HIP + rocWMMA FlashAttention
-# for AMD Strix Halo (Radeon 8060S, gfx1151).
+# for AMD Strix Halo (RDNA 3.5, gfx1151).
 # Uses aria2c multi-connection acceleration to populate /var/cache/apt/archives
 # before apt-get installs the minimal userspace ROCm HIP toolchain (no amdgpu-dkms).
 
 ROCM_VERSION="${MAVI_ROCM_VERSION:-7.2.4}"
-INFERENCE_ROOT="${MAVI_INFERENCE_ROOT:-/home/meteor/inference}"
+INFERENCE_ROOT="${MAVI_INFERENCE_ROOT:-/home/${SUDO_USER:-mavi}/inference}"
 LLAMA_SRC="${MAVI_LLAMA_SRC:-$INFERENCE_ROOT/llama.cpp}"
 LLAMA_BUILD="${MAVI_LLAMA_BUILD:-$LLAMA_SRC/build-rocm}"
 AMDGPU_TARGETS="${MAVI_AMDGPU_TARGETS:-gfx1151}"
@@ -25,7 +25,7 @@ Usage: build-llamacpp-rocm.sh [--dry-run] [--skip-install]
 
 Environment variables:
   MAVI_ROCM_VERSION           ROCm apt version (default: 7.2.4)
-  MAVI_INFERENCE_ROOT         Inference root (default: /home/meteor/inference)
+  MAVI_INFERENCE_ROOT         Inference root (default: /home/${SUDO_USER:-mavi}/inference)
   MAVI_LLAMA_SRC              llama.cpp source dir (default: $MAVI_INFERENCE_ROOT/llama.cpp)
   MAVI_LLAMA_BUILD            CMake build dir (default: $MAVI_LLAMA_SRC/build-rocm)
   MAVI_AMDGPU_TARGETS         ROCm target arch (default: gfx1151)

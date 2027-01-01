@@ -503,7 +503,7 @@ class PlatformTests(unittest.TestCase):
         view = eventually(lambda: (v := request(admin_port, "GET", "/api/overview", headers=auth)[1])
                           ["runtime"]["hardware"].get("gpu_total", 0) > 0 and v)
         hw = view["runtime"]["hardware"]
-        self.assertEqual(hw["gpu_name"], "AMD Radeon 8060S (gfx1151)")
+        self.assertEqual(hw["gpu_name"], "AMD Radeon Graphics (gfx1151)")
         self.assertEqual(int(hw["gpu_total"]), 65536)
         self.assertEqual(int(hw["gpu_used"]), 24576)
         self.assertEqual(int(hw["gpu_util"]), 67)
@@ -525,7 +525,11 @@ class PlatformTests(unittest.TestCase):
         server.write_text("#!/usr/bin/python3\nimport json,os,sys\n"
                           "print(json.dumps({'args':sys.argv[1:],'vk':os.environ.get('GGML_VK_VISIBLE_DEVICES')}))\n")
         server.chmod(0o755)
-        model_dir = root / "models/Qwen4-35B-A3B-GGUF"
+        model_dir = root / "models/generic-vlm"
+        (model_dir / "engram").mkdir(parents=True)
+        (model_dir / "model-00001-of-00002.gguf").write_bytes(b"gguf")
+        (model_dir / "engram/ple-q8.gguf_file").write_bytes(b"ple")
+        (model_dir / "mmproj-BF16.gguf").write_bytes(b"mmproj")
         result = subprocess.run([str(BACKEND), "engine"],
                                 env={**env, "MAVI_INFERENCE_ROOT": str(inference), "MAVI_MODEL_DIR": str(model_dir),
                                      "MAVI_LLAMA_CACHE_REUSE": "256"},

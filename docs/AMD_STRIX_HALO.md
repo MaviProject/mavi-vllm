@@ -1,6 +1,6 @@
 # AMD Strix Halo (`gfx1151`) + `llama.cpp` Adaptation Guide
 
-While preserving full NVIDIA (`vLLM` and `llama.cpp` CUDA) compatibility, this branch adds native `llama.cpp` Vulkan backend and AMD DRM GPU telemetry support for **AMD Ryzen AI Max+ 395 / Radeon 8060S (`gfx1151`)** 128 GB unified-memory workstations, defaulting to **`Qwen4-35B-A3B` (`UD-Q4_K_XL` + PLE Q8 + `mmproj-BF16`)**.
+While preserving full NVIDIA (`vLLM` and `llama.cpp` CUDA) compatibility, this branch adds native `llama.cpp` (Vulkan RADV and ROCm HIP) backend and AMD DRM GPU telemetry support for **AMD Strix Halo (`gfx1151` / RDNA 3.5)** unified-memory workstations.
 
 ## Key Changes
 
@@ -17,18 +17,15 @@ While preserving full NVIDIA (`vLLM` and `llama.cpp` CUDA) compatibility, this b
    - `MAVI_ENGINE_UNIT` allows customizing the engine systemd unit name (`mavi-llamacpp.service` in the Strix Halo installer).
 5. **Dedicated Installer, 96G Kernel Tuning & Desktop Autostart** (`scripts/install-amd-strix-halo.sh`)
    - Requires no NVIDIA/CUDA stack or `vllm-gguf-plugin`; adds the service user to `render` and `video` groups, installs the three systemd units, and starts inference once verified weights and `llama-server` are present.
-   - Automatically configures `/etc/default/grub` (`amdgpu.gttsize`, `ttm.pages_limit`, `ttm.page_pool_size`) so `BIOS VRAM + Linux GTT = 96 GiB` (e.g., `64 GiB VRAM + 32 GiB GTT = 96 GiB`, leaving ~62 GiB host RAM for Qwen4's 20.3 GiB PLE lookup table and Ubuntu without OOM risk). **Note:** avoid setting BIOS UMA statically to 96 GiB when running Qwen4-35B-A3B with PLE Q8_0, because the remaining ~30 GiB host RAM is tight for the 20.3 GiB PLE table plus desktop overhead.
-   - Installs `mavi-performance-profile.service` to persist `powerprofilesctl set performance` across reboots, and defaults to `--cache-type-k q8_0 --cache-type-v q8_0` to reduce high-concurrency KV footprint and P95 tail latency.
+   - Automatically configures `/etc/default/grub` (`amdgpu.gttsize`, `ttm.pages_limit`, `ttm.page_pool_size`) so `BIOS VRAM + Linux GTT = 96 GiB` (e.g., `64 GiB VRAM + 32 GiB GTT = 96 GiB`, leaving ~62 GiB host RAM for the OS and optional CPU-mapped embedding/PLE tables without OOM risk). **Note:** avoid setting BIOS UMA statically to 96 GiB when using large CPU-mapped embedding/PLE tables, as the remaining ~30 GiB host RAM can be tight for desktop and runtime overhead.
+   - Installs `mavi-performance-profile.service` to persist `powerprofilesctl set performance` across reboots, masks desktop sleep/suspend targets (`MAVI_DISABLE_SLEEP=1`), and defaults to `--cache-type-k q8_0 --cache-type-v q8_0` to reduce high-concurrency KV footprint and P95 tail latency.
    - Configures optional GDM3 autologin (`MAVI_ENABLE_AUTOLOGIN=1`), GNOME autostart (`~/.config/autostart/mavi-vllm-platform.desktop`), desktop shortcut, and `/etc/firefox/policies/policies.json` to open `http://127.0.0.1:20204/` automatically on boot.
 
-## Directory Layout (Default User: `meteor`)
+## Directory Layout (Default User: `${MAVI_USER:-${SUDO_USER:-mavi}}`)
 
-- Platform repository: `/home/meteor/mavi-vllm-platform`
-- Inference binary: `/home/meteor/inference/llama.cpp/build/bin/llama-server`
-- Model directory: `/home/meteor/models/Qwen4-35B-A3B-GGUF`
-  - `UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf`
-  - `engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file`
-  - `mmproj-BF16.gguf`
+- Platform repository: `~/mavi-vllm-platform`
+- Inference binary: `~/inference/llama.cpp/build[-rocm]/bin/llama-server`
+- Model directory: `~/inference/models/liuxing` (override via `MAVI_MODEL_DIR`; automatically discovers primary `.gguf`, optional `mmproj*.gguf`, `mtp*.gguf`, and `engram/*.gguf_file` assets)
 
 ## Key Environment Variables
 
@@ -38,7 +35,7 @@ While preserving full NVIDIA (`vLLM` and `llama.cpp` CUDA) compatibility, this b
 | `MAVI_ENGINE_UNIT` | `qwen3.8-vllm.service` (`mavi-llamacpp.service` on AMD) | Inference systemd unit name |
 | `MAVI_CAPACITY_TIER` | unset (`strix-halo-96g` on AMD) | VRAM / unified GPU memory capacity tier |
 | `MAVI_LLAMA_SERVER` | `<MAVI_INFERENCE_ROOT>/llama.cpp/build[-rocm]/bin/llama-server` | Path to `llama-server` (auto-prefers ROCm when built) |
-| `MAVI_MODEL_DIR` | `/home/meteor/models/Qwen4-35B-A3B-GGUF` | Model weight directory |
+| `MAVI_MODEL_DIR` | `<MAVI_INFERENCE_ROOT>/models/liuxing` | Model weight directory |
 | `MAVI_LLAMA_DEVICE` | unset (`ROCm0` / `Vulkan0` on AMD) | Explicit hardware device binding |
 | `MAVI_LLAMA_ACCEL` | auto (`rocm` if built, else `vulkan`) | Selects ROCm HIP or Vulkan RADV backend |
 | `MAVI_LLAMA_CACHE_REUSE` | `256` (in AMD installer) | Minimum token prefix length for KV slot cache reuse (`0` to disable) |
