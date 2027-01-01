@@ -1,6 +1,6 @@
 # mavi-vllm Project Guide
 
-`mavi-vllm` is a single-host Ubuntu management platform for local LLM/VLM inference (`vLLM` and `llama.cpp`). The backend is written in C++20 using Boost.Asio/Beast, SQLite WAL, and OpenSSL, built via `CMakeLists.txt`. The frontend uses vanilla HTML/CSS/JavaScript. Separate `systemd` units run the management UI/API, the OpenAI-compatible gateway, and the local inference engine (NVIDIA RTX 40/50 CUDA or AMD Strix Halo Vulkan). Python venvs handle vLLM and operational scripts, while Node.js runs jsdom UI tests.
+`mavi-vllm` is a single-host Ubuntu management platform for local LLM/VLM inference (`vLLM` and `llama.cpp`). The backend is written in C++20 using Boost.Asio/Beast, SQLite WAL, and OpenSSL, built via `CMakeLists.txt`. The frontend uses vanilla HTML/CSS/JavaScript. Separate `systemd` units run the management UI/API, the OpenAI-compatible gateway, and the local inference engine (NVIDIA RTX 40/50 CUDA or AMD Strix Halo Vulkan/ROCm). Python venvs handle vLLM and operational scripts, while Node.js runs jsdom UI tests.
 
 ## Task Routing
 
@@ -33,3 +33,4 @@ The web playground follows `Browser -> /api/playground -> Gateway -> Inference E
 - Preserve same-origin management requests, gateway authentication, and loopback-only binding for the raw inference engine. Check existing callers and existing SQLite schemas whenever changing protocols or persisted data.
 - For backend changes, build with CMake and run `ctest --test-dir build --output-on-failure`. For frontend changes, run `npm run test:ui` after `npm ci`. Run live deployment, fault injection, reload, or soak tests only within authorized target hosts and maintenance windows.
 - `build/`, `data/`, `backups/`, and `node_modules/` are local artifacts. Protect passwords, full API keys, `secret.key`, user prompts, and images — never write them to logs, test fixtures, or commits.
+- Keep `AGENTS.md`, `skills/`, `docs/`, `README.md`, `OPERATIONS.txt`, backend source code, and operational scripts strictly in English. Non-English localized strings belong only to the platform's frontend i18n assets (`static/i18n.js`, language selector labels in `static/index.html`, and i18n tests).

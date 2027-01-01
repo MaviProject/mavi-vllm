@@ -126,14 +126,19 @@ printf '%s\n' "$desktop_entry" > "$home_dir/.config/autostart/mavi-vllm-platform
 chown "$user:$user" "$home_dir/.config/autostart/mavi-vllm-platform.desktop"
 chmod 0644 "$home_dir/.config/autostart/mavi-vllm-platform.desktop"
 
-for desktop_dir in "$home_dir/桌面" "$home_dir/Desktop"; do
-  if [ -d "$desktop_dir" ]; then
-    shortcut="$desktop_dir/mavi-vllm-platform.desktop"
-    printf '%s\n' "$desktop_entry" > "$shortcut"
-    chown "$user:$user" "$shortcut"
-    chmod 0755 "$shortcut"
-  fi
-done
+desktop_dir=""
+if command -v xdg-user-dir >/dev/null 2>&1; then
+  desktop_dir="$(/usr/sbin/runuser -u "$user" -- xdg-user-dir DESKTOP 2>/dev/null || true)"
+fi
+if [ -z "$desktop_dir" ] || [ "$desktop_dir" = "$home_dir" ] || [ ! -d "$desktop_dir" ]; then
+  desktop_dir="$home_dir/Desktop"
+fi
+if [ -d "$desktop_dir" ]; then
+  shortcut="$desktop_dir/mavi-vllm-platform.desktop"
+  printf '%s\n' "$desktop_entry" > "$shortcut"
+  chown "$user:$user" "$shortcut"
+  chmod 0755 "$shortcut"
+fi
 
 # Firefox policy: open management UI directly without first-run welcome pages
 install -d -m 0755 /etc/firefox/policies
